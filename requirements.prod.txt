@@ -1,0 +1,16 @@
+# Прод-зависимости: то же, что requirements.txt, но без pytest.
+# Тесты — только в dev-окружении, в образ они не должны попадать.
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.6
+pydantic-settings>=2.2
+sqlalchemy>=2.0
+paho-mqtt>=2.0
+python-dotenv>=1.0
+httpx>=0.27
+PyJWT>=2.8
+
+# Видеоконвейер — модели лежат в ./models/
+numpy>=1.26
+opencv-python>=4.9
+mediapipe>=0.10

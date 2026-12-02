@@ -1,0 +1,20 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.6
+pydantic-settings>=2.2
+sqlalchemy>=2.0
+paho-mqtt>=2.0
+python-dotenv>=1.0
+httpx>=0.27
+PyJWT>=2.8
+pytest>=8.0
+
+# Видеоконвейер (день 2 сжатого плана) — модели лежат в ./models/
+numpy>=1.26
+opencv-python>=4.9
+mediapipe>=0.10
+
+# Опционально — не нужно для MVP:
+# ultralytics>=8.1        # AGPL-3.0: не встраивать в клиент, только отдельный сервис
+# mmaction2               # только если понадобится обучение глотка (Apache-2.0)
+# psycopg2-binary>=2.9    # PostgreSQL в docker-compose

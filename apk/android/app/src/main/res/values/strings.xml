@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Контроль приёма</string>
+    <string name="title_activity_main">Контроль приёма</string>
+    <string name="package_name">com.tablets.patient</string>
+    <string name="custom_url_scheme">com.tablets.patient</string>
+</resources>

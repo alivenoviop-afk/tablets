@@ -1,0 +1,15 @@
+{
+  "appId": "com.tablets.patient",
+  "appName": "Контроль приёма",
+  "webDir": "../web",
+  "server": {
+    "url": "https://gardening-merchandise-lil-foam.trycloudflare.com",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "plugins": {
+    "Camera": {
+      "permission": "Камера нужна для подтверждения приёма таблетки"
+    }
+  }
+}

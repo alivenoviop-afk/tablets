@@ -1,0 +1,228 @@
+:root {
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --brand: #0f766e;
+  --brand-ink: #ffffff;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --line: #e2e8f0;
+  --radius: 14px;
+  font-size: 18px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+
+.brand { font-weight: 700; font-size: 1.1rem; }
+.who { font-size: 0.9rem; opacity: 0.92; }
+
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px 16px 48px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+h1 { font-size: 1.35rem; margin: 6px 0 12px; }
+h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.muted { color: var(--muted); font-size: 0.9rem; }
+
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.grid { display: grid; gap: 10px; }
+
+button, .btn {
+  font: inherit;
+  border: 0;
+  border-radius: 12px;
+  padding: 13px 18px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  cursor: pointer;
+  min-height: 48px;
+}
+button.ghost { background: #e2e8f0; color: var(--ink); }
+button.warn { background: var(--warn); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.block { width: 100%; }
+
+/* Видимый фокус для клавиатуры — без него навигация Tab незаметна. */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+input, select {
+  font: inherit;
+  width: 100%;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  min-height: 48px;
+}
+label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 6px; }
+
+.list { display: grid; gap: 8px; }
+.item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.tag {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tag.pending   { background: #f1f5f9; color: #475569; }
+.tag.dispensed { background: #dbeafe; color: #1d4ed8; }
+.tag.taken     { background: #dcfce7; color: var(--ok); }
+.tag.missed    { background: #fee2e2; color: var(--bad); }
+.tag.suspicious{ background: #fef3c7; color: var(--warn); }
+.tag.open      { background: #e0e7ff; color: #4338ca; }
+
+.video-wrap {
+  position: relative;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+}
+video { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.verdict {
+  border-radius: var(--radius);
+  padding: 16px;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.verdict.taken     { background: #dcfce7; color: var(--ok); }
+.verdict.missed    { background: #fee2e2; color: var(--bad); }
+.verdict.suspicious{ background: #fef3c7; color: var(--warn); }
+.verdict.pending   { background: #f1f5f9; color: #475569; }
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.tab {
+  flex: 1;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 12px 10px;
+  min-height: 44px;
+  font-weight: 600;
+}
+.tab.active { background: var(--brand); color: #fff; }
+.divider { height: 1px; background: var(--line); margin: 14px 0; }
+.hint { min-height: 22px; font-size: 0.9rem; color: var(--muted); }
+.result-ok {
+  background: #dcfce7; color: var(--ok);
+  padding: 12px 14px; border-radius: 12px; margin-top: 12px;
+}
+.result-ok a { color: var(--ok); font-weight: 700; }
+.result-error {
+  background: #fee2e2; color: var(--bad);
+  padding: 12px 14px; border-radius: 12px; margin-top: 12px;
+}
+.field-error { display: block; color: var(--bad); font-size: 0.85rem; margin-top: 5px; }
+
+button.chip { border: 0; cursor: pointer; font: inherit; }
+button.chip:hover { opacity: 0.85; }
+button.ghost { min-height: 40px; padding: 8px 14px; }
+
+/* расписание приёма */
+.stack { display: grid; gap: 8px; }
+.sched-row { gap: 8px; }
+.sched-row input { flex: 1; min-width: 0; }
+.sched-day + .sched-day { margin-top: 14px; }
+.sched-day-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.tag.upcoming  { background: #f1f5f9; color: #475569; }
+.tag.due       { background: #dbeafe; color: #1d4ed8; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: #0f172a;
+  color: #fff;
+  padding: 12px 18px;
+  border-radius: 12px;
+  max-width: 90vw;
+  z-index: 20;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip {
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 0.82rem;
+}
+.chip.on { background: var(--brand); color: #fff; }
+
+.alert {
+  border-left: 5px solid var(--warn);
+  background: #fffbeb;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 480px) {
+  :root { font-size: 17px; }
+  .app { padding: 14px 12px 40px; }
+}
