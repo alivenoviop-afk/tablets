@@ -50,3 +50,55 @@ Render free + приватный GitHub-репозиторий.
 GET https://<service>.onrender.com/api/v1/health → 200
 GET https://<service>.onrender.com/guardian/      → 200
 ```
+
+---
+
+# Работа с Quick Tunnel (текущий режим)
+
+Если Render пока не подключён, приложение живёт за `*.trycloudflare.com`.
+
+## Ротация адреса одной командой
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\rotate_tunnel.ps1
+# только туннель и .env, без пересборки APK:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\rotate_tunnel.ps1 -SkipApk
+```
+
+Скрипт сам гасит старый туннель и backend, поднимает новый, вычитывает его URL,
+обновляет 3 строки в `.env`, перезапускает backend и пересобирает APK.
+В конце он печатает **redirect URI, который нужно вставить вручную** — это единственный
+неручной шаг:
+
+```
+Google Cloud Console → клиент tablets-web → Authorized redirect URIs
+https://console.cloud.google.com/auth/clients?project=tablets-kz
+```
+
+Пока redirect не добавлен, вход через Google на новом адресе вернёт ошибку.
+
+### Если туннель отдаёт 530 или «no recent network activity»
+
+Скрипт запускает cloudflared с `--protocol http2`: на many-провайдерах QUIC (UDP)
+постоянно обрывается, из-за чего туннель отдаёт `Error 1033` / `530`.
+Если и HTTP/2 не помогает — сеть до edge (`*.argotunnel.com:7844`) нестабильна,
+перезапусти ротацию через пару минут.
+
+## Бэкап базы
+
+```powershell
+python scripts/backup_db.py            # копия в backups/, атомарно при живой записи
+python scripts/backup_db.py --keep 14  # хранить только последние 14 копий
+```
+
+Восстановление: остановить backend, заменить `tablets.db` на копию, запустить снова.
+
+## Web Push (напоминания в фоне)
+
+Ключи VAPID лежат в `.env` (`VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`) — их нужно
+перенести в Render Environment, иначе подписка вернёт 503.
+
+- `PUSH_LEAD_MINUTES` — за сколько минут до приёма слать уведомление (по умолчанию 5).
+- Уведомления уходят с закрытой вкладки; локальные таймеры остаются запасным вариантом.
+- Ротация адреса ломает подписки: уведомления привязаны к origin, после смены URL
+  нужно нажать кнопку уведомлений заново.

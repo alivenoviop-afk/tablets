@@ -3,7 +3,7 @@
   "appName": "Контроль приёма",
   "webDir": "../web",
   "server": {
-    "url": "https://gardening-merchandise-lil-foam.trycloudflare.com",
+    "url": "https://steven-addresses-logic-lamp.trycloudflare.com",
     "androidScheme": "https",
     "cleartext": false
   },

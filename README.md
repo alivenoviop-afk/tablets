@@ -19,7 +19,7 @@ tablets/
 ├─ datasets/     ссылки на открытые данные, схема разметки CVAT
 ├─ training/     скрипты дообучения (появятся только если понадобится DL)
 ├─ docs/         план, архитектура, IP-учёт, описание изобретения
-└─ tests/        FSM, RBAC, шина, сквозные сценарии обмана (29 тестов)
+└─ tests/        FSM, RBAC, шина, безопасность, push, расписание (115 тестов)
 ```
 
 ## Быстрый старт
@@ -34,7 +34,8 @@ pip install -r requirements.txt
 python -c "import urllib.request,pathlib; m=pathlib.Path('models'); m.mkdir(exist_ok=True); u={'hand_landmarker.task':'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task','face_landmarker.task':'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'}; [urllib.request.urlretrieve(v, m/k) for k,v in u.items()]"
 
 # 3. проверка ядра и пайплайна
-python -m pytest tests -q          # 35 passed
+python -m pytest tests -q          # 115 passed
+python -m ruff check .             # линтер должен быть чистым
 
 # 4. API + веб-интерфейс
 uvicorn backend.app.main:app --reload

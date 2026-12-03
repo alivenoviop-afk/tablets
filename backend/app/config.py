@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # Ограничение частоты запросов (False только в тестах: у TestClient один IP)
     rate_limit_enabled: bool = True
 
+    # --- Web Push (VAPID) ---
+    vapid_private_key: str = ""
+    vapid_public_key: str = ""
+    # За сколько минут до приёма слать push; 0 — пуш выключен
+    push_lead_minutes: int = 5
+
 
     def validate_security(self) -> None:
         """Отказ запускаться, если прод-конфиг небезопасен.

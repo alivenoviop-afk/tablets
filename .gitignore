@@ -5,6 +5,7 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+test_tablets.db
 data/
 .env
 .env.local

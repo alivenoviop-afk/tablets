@@ -21,6 +21,8 @@ const S = {
   notifTimers: [],
   notifTicker: null,
   scheduledNotifs: {},
+  missedNotified: {},
+  pushSubscribed: false,
   session: null,     // текущая сессия верификации
   dose: null,
   camera: null,      // MediaStream
@@ -158,6 +160,9 @@ async function logout() {
   S.profilePatientId = null;
   S.editMedId = null;
   S.authMode = null;
+  S.pushSubscribed = false;
+  S.missedNotified = {};
+  S.scheduledNotifs = {};
   localStorage.removeItem(STORE_TOKEN);
   localStorage.removeItem(STORE_USER);
   S.view = "login";
@@ -520,6 +525,8 @@ async function patientView() {
     return errorCard(e.message);
   }
   S.schedule = schedule;
+  // Кнопка уведомлений должна показывать реальное состояние подписки
+  S.pushSubscribed = await hasPushSubscription();
 
   const next = nextOccurrence(schedule);
   const nextCard = next
@@ -566,6 +573,16 @@ async function patientView() {
     : `<p class="muted">Доз пока нет. Нажмите «Принять сейчас», чтобы система открыла проверку.</p>`;
 
   const notifOn = "Notification" in window && Notification.permission === "granted";
+  const notifLabel = S.pushSubscribed
+    ? "🔔 Уведомления включены"
+    : notifOn
+      ? "🔔 Только пока открыта вкладка"
+      : "🔔 Включить уведомления";
+  const notifHint = S.pushSubscribed
+    ? "Напомним даже с закрытой вкладкой — за несколько минут до приёма."
+    : notifOn
+      ? "Вкладка закрыта — напоминание не придёт. Нажмите, чтобы включить push."
+      : "Разрешите уведомления — напомним точно в назначенное время.";
 
   return `
     <div class="card">
@@ -581,13 +598,9 @@ async function patientView() {
       <h2>Ближайший приём</h2>
       ${nextCard}
       <div class="row" style="margin-top:12px">
-        <button class="ghost" id="toggle-notif">${notifOn ? "🔔 Уведомления включены" : "🔔 Включить уведомления"}</button>
+        <button class="ghost" id="toggle-notif">${notifLabel}</button>
       </div>
-      <p class="muted" id="notif-hint" style="margin-top:8px">
-        ${notifOn
-          ? "Приложение напомнит точно в назначенное время, пока открыта вкладка."
-          : "Разрешите уведомления — напомним точно в назначенное время."}
-      </p>
+      <p class="muted" id="notif-hint" style="margin-top:8px">${notifHint}</p>
     </div>
 
     <div class="card">
@@ -635,27 +648,51 @@ function bindPatient() {
 
   const notifBtn = $("#toggle-notif");
   if (notifBtn) {
-    notifBtn.onclick = async () => {
+    notifBtn.onclick = guard(notifBtn, async () => {
       if (!("Notification" in window)) {
         toast("Уведомления не поддерживаются этим браузером");
         return;
       }
-      if (Notification.permission === "granted") {
+
+      // Уже включены — выключаем (и отписываемся от push на сервере)
+      if (Notification.permission === "granted" && S.pushSubscribed) {
+        await unsubscribePush();
         stopNotifications();
-        toast("Уведомления выключены до перезагрузки");
+        S.pushSubscribed = false;
+        toast("Уведомления выключены");
         render();
         return;
       }
+
       const perm = await Notification.requestPermission();
-      if (perm === "granted") {
-        toast("Уведомления включены");
-        if (S.schedule) armNotifications(S.schedule);
-      } else {
+      if (perm !== "granted") {
         toast("Разрешение не выдано");
+        return;
       }
+
+      // Web Push — чтобы напоминание дошло с закрытой вкладки;
+      // локальные таймеры остаются запасным вариантом.
+      let pushed = false;
+      try {
+        await subscribePush();
+        pushed = true;
+        S.pushSubscribed = true;
+      } catch (e) {
+        console.warn("Web Push недоступен:", e && e.message);
+      }
+      if (S.schedule) armNotifications(S.schedule);
+      toast(
+        pushed
+          ? "Уведомления включены — работают в фоне"
+          : "Уведомления включены — напомним, пока открыта вкладка"
+      );
       render();
-    };
+    });
   }
+
+  // Догон пропущенных: если приём сегодня уже пропущен, а мы только
+  // открыли приложение — сообщаем об этом сразу, а не молчим.
+  catchUpMissed(S.schedule || []);
 
   const btn = $("#take-now");
   if (!btn) return;
@@ -701,6 +738,59 @@ function showNotification(title, options) {
       .catch(fallback);
   } else {
     fallback();
+  }
+}
+
+/** base64url → Uint8Array, как требует PushManager.subscribe. */
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
+
+/**
+ * Подписка на Web Push: сервер шлёт напоминание за несколько минут до приёма,
+ * поэтому уведомление дойдёт, даже если вкладка закрыта.
+ */
+async function subscribePush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    throw new Error("Браузер не поддерживает push-уведомления");
+  }
+  const info = await api("GET", "/push/vapid-public-key");
+  if (!info.enabled || !info.key) {
+    throw new Error("Уведомления не настроены на сервере");
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(info.key),
+  });
+  await api("POST", "/push/subscribe", sub.toJSON());
+}
+
+async function unsubscribePush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await sub.unsubscribe();
+  try {
+    await api("POST", "/push/unsubscribe", {});
+  } catch (e) { /* сервер может быть недоступен — локально уже отписались */ }
+}
+
+/** Есть ли активная подписка — чтобы кнопка показывала верное состояние. */
+async function hasPushSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return false;
+    return !!(await reg.pushManager.getSubscription());
+  } catch (e) {
+    return false;
   }
 }
 
@@ -770,6 +860,24 @@ function armNotifications(items) {
   (S.notifTimers || []).forEach((t) => clearTimeout(t));
   S.notifTimers = [];
   items.forEach((o) => scheduleOneNotification(o));
+}
+
+/**
+ * Догон пропущенных приёмов: напоминание ставится только на будущее,
+ * поэтому пропуски за сегодня иначе остались бы незамеченными.
+ */
+function catchUpMissed(items) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const today = new Date().toISOString().slice(0, 10);
+  S.missedNotified = S.missedNotified || {};
+  items
+    .filter((o) => o.status === "missed" && o.at.slice(0, 10) === today)
+    .forEach((o) => {
+      const key = "missed-" + o.schedule_id + "-" + o.at;
+      if (S.missedNotified[key]) return;
+      S.missedNotified[key] = true;
+      fireDoseNotification(o, "overdue");
+    });
 }
 
 // ---------- верификация ----------

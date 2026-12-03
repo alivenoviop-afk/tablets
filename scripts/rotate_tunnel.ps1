@@ -27,7 +27,9 @@ param(
     # Не пересобирать APK (например, если он пока не нужен).
     [switch]$SkipApk,
     # Не перезапускать backend — только обновить .env и напечатать URL.
-    [switch]$NoRestart
+    [switch]$NoRestart,
+    # Сколько секунд ждать URL туннеля (Cloudflare может отдавать 429).
+    [int]$MaxWaitSeconds = 240
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,17 +57,25 @@ Write-Step "Поднимаю новый туннель"
 $logFile = Join-Path $env:TEMP "tablets-tunnel.log"
 if (Test-Path $logFile) { Remove-Item $logFile -Force }
 
+# --protocol http2: на этом соединении QUIC (UDP) постоянно обрывается
+# ("timeout: no recent network activity"), из-за чего туннель отдавал 530.
 $proc = Start-Process -FilePath $Cloudflared `
-    -ArgumentList @("tunnel", "--url", "http://localhost:8000") `
+    -ArgumentList @("tunnel", "--url", "http://localhost:8000", "--protocol", "http2") `
     -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" `
     -PassThru -WindowStyle Hidden
 
+# Cloudflare отдаёт 429 (rate limit), если Quick Tunnel создавали слишком часто,
+# а cloudflared после 429 сам завершается. Ждём снятия лимита и перезапускаем.
 $url = $null
-$deadline = (Get-Date).AddSeconds(45)
+$deadline = (Get-Date).AddSeconds($MaxWaitSeconds)
+$lastRestart = [datetime]::MinValue
+$reportedLimit = $false
+
 while ((Get-Date) -lt $deadline -and -not $url) {
     Start-Sleep -Milliseconds 500
+
     $text = ""
-    if (Test-Path $logFile)     { $text += Get-Content $logFile -Raw -ErrorAction SilentlyContinue }
+    if (Test-Path $logFile)      { $text += Get-Content $logFile -Raw -ErrorAction SilentlyContinue }
     if (Test-Path "$logFile.err") { $text += Get-Content "$logFile.err" -Raw -ErrorAction SilentlyContinue }
 
     # В логе встречается и api.trycloudflare.com (обращения к API Cloudflare) —
@@ -80,9 +90,27 @@ while ((Get-Date) -lt $deadline -and -not $url) {
     if (-not $url -and $text -match "quick Tunnel has been created[^\r\n]*?(https://[a-z0-9-]+\.trycloudflare\.com)") {
         $url = $Matches[1]
     }
+    if ($url) { break }
+
+    if ($text -match "429|rate.?limit|Tunnelstore request failed" -and -not $reportedLimit) {
+        $reportedLimit = $true
+        Write-Host "  Cloudflare rate limit (429) — жду снятия..." -ForegroundColor Yellow
+    }
+
+    # cloudflared умирает после 429 — перезапускаем, но не чаще раза в 20 с
+    $alive = Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue
+    if (-not $alive -and ((Get-Date) - $lastRestart).TotalSeconds -gt 20) {
+        $lastRestart = Get-Date
+        Remove-Item $logFile, "$logFile.err" -Force -ErrorAction SilentlyContinue
+        Start-Process -FilePath $Cloudflared `
+            -ArgumentList @("tunnel", "--url", "http://localhost:8000", "--protocol", "http2") `
+            -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" `
+            -PassThru -WindowStyle Hidden | Out-Null
+        Write-Host "  перезапуск туннеля..."
+    }
 }
 if (-not $url) {
-    throw "Не удалось получить URL туннеля за 45 с. Лог: $logFile.err"
+    throw "Не удалось получить URL туннеля за $MaxWaitSeconds с. Лог: $logFile.err"
 }
 Write-Host "Новый URL: $url" -ForegroundColor Green
 
@@ -123,9 +151,25 @@ if (-not $SkipApk) {
     if (Test-Path $jdk) {
         $env:JAVA_HOME = $jdk
         $env:Path = "$jdk\bin;$env:Path"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "scripts\build_apk.ps1") |
-            Select-Object -Last 3
-        python (Join-Path $Root "scripts\check_apk.py")
+
+        # Сборку гоняем в файл, а не в pipe: gradle-даёмon не закрывает stdout,
+        # и `| Select-Object` ждёт EOF вечно — скрипт виснет на этом шаге.
+        $buildLog = Join-Path $env:TEMP "tablets-apk-build.log"
+        $build = Start-Process -FilePath "powershell" `
+            -ArgumentList @(
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                (Join-Path $Root "scripts\build_apk.ps1")
+            ) `
+            -RedirectStandardOutput $buildLog `
+            -RedirectStandardError "$buildLog.err" `
+            -Wait -PassThru -WindowStyle Hidden
+
+        Get-Content $buildLog -Tail 3 -ErrorAction SilentlyContinue
+        if ($build.ExitCode -ne 0) {
+            Write-Host "Сборка APK упала (код $($build.ExitCode)), лог: $buildLog" -ForegroundColor Red
+        } else {
+            python (Join-Path $Root "scripts\check_apk.py")
+        }
     } else {
         Write-Host "JDK не найден — APK пропущен" -ForegroundColor Yellow
     }

@@ -1,4 +1,9 @@
+import os
 import uuid
+
+# Тесты не должны писать в рабочую базу: подменяем DATABASE_URL ДО импорта
+# приложения, иначе движок уже привяжется к tablets.db (env > .env).
+os.environ.setdefault("DATABASE_URL", "sqlite:///./test_tablets.db")
 
 import pytest
 from fastapi.testclient import TestClient

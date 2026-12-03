@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import bisect
 import hashlib
+import json
 import logging
 import re
 import secrets
@@ -49,8 +51,10 @@ from .db import (
     Medication,
     Membership,
     Organization,
+    PushSubscription,
     RefreshToken,
     SessionEvent,
+    SessionLocal,
     User,
     VerificationSession,
     get_db,
@@ -96,6 +100,8 @@ from .schemas import (
     PatientInviteIn,
     PatientInviteOut,
     PatientProfileOut,
+    PushStatusOut,
+    PushSubscribeIn,
     RegisterOut,
     SessionCreate,
     SessionOut,
@@ -165,7 +171,13 @@ async def lifespan(app: FastAPI):
     BUS.subscribe(f"{settings.mqtt_topic_prefix}/dose/+/command", VIRTUAL_DISPENSER.handle)
     BUS.subscribe(f"{settings.mqtt_topic_prefix}/dose/+/event", SESSION_OPENER.handle)
     log.info("Backend готов (env=%s, шина in-memory)", settings.app_env)
+    push_task = None
+    if _push_ready():
+        push_task = asyncio.create_task(_push_scheduler())
+        log.info("Web Push включён (за %d мин до приёма)", settings.push_lead_minutes)
     yield
+    if push_task:
+        push_task.cancel()
     ENGINES.clear()
     FRAME_PIPELINE.clear()
     BUS.reset()
@@ -1170,6 +1182,9 @@ def _delete_user_completely(db: Session, user: User, actor_id: str) -> None:
     db.query(RefreshToken).filter(RefreshToken.user_id == uid).delete(
         synchronize_session=False
     )
+    db.query(PushSubscription).filter(PushSubscription.user_id == uid).delete(
+        synchronize_session=False
+    )
     if user.email:
         db.query(MagicLink).filter(MagicLink.email == user.email).delete(
             synchronize_session=False
@@ -1514,6 +1529,180 @@ def own_schedule(
     day_from = datetime.now().date()
     day_to = day_from + timedelta(days=days - 1)
     return _schedule_occurrences(db, actor.user_id, day_from, day_to)
+
+
+# ---------- Web Push ----------
+
+# Уже отправленные напоминания: ключ = user + момент приёма.
+# Иначе каждый тик планировщика слал бы одно и то же уведомление.
+_PUSH_SENT: dict[str, float] = {}
+_PUSH_SENT_LIMIT = 2000
+
+
+def _push_ready() -> bool:
+    return bool(settings.vapid_private_key and settings.push_lead_minutes > 0)
+
+
+def _forget_stale_subscriptions(db: Session, endpoint: str) -> None:
+    """Подписка умерла (404/410) — убираем, иначе шлём в пустоту вечно."""
+    db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).delete(
+        synchronize_session=False
+    )
+    db.commit()
+
+
+def _send_push(db: Session, sub: PushSubscription, payload: dict) -> None:
+    from pywebpush import WebPushException, webpush
+
+    try:
+        webpush(
+            subscription_info={
+                "endpoint": sub.endpoint,
+                "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
+            },
+            data=json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=settings.vapid_private_key,
+            vapid_claims={"sub": "mailto:noreply@tablets.local"},
+            ttl=300,
+        )
+    except WebPushException as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        if status in (404, 410):
+            _forget_stale_subscriptions(db, sub.endpoint)
+        else:
+            log.warning("Web Push не ушёл (%s): %s", status, exc)
+    except Exception:  # noqa: BLE001 — пуш не должен ронять планировщик
+        log.exception("Web Push: непредвиденная ошибка")
+
+
+@app.get("/api/v1/push/vapid-public-key")
+def vapid_public_key():
+    return {"key": settings.vapid_public_key, "enabled": _push_ready()}
+
+
+@app.post("/api/v1/push/subscribe", response_model=PushStatusOut)
+def push_subscribe(
+    body: PushSubscribeIn,
+    actor: Actor = Depends(get_actor),
+    db: Session = Depends(get_db),
+):
+    ensure(_push_ready(), "Уведомления не настроены на сервере", 503)
+    existing = (
+        db.query(PushSubscription)
+        .filter(PushSubscription.endpoint == body.endpoint)
+        .first()
+    )
+    if existing is None:
+        db.add(
+            PushSubscription(
+                user_id=actor.user_id,
+                endpoint=body.endpoint,
+                p256dh=body.keys.p256dh,
+                auth=body.keys.auth,
+            )
+        )
+    elif existing.user_id != actor.user_id:
+        # Тот же endpoint у другого пользователя — перепривязываем.
+        existing.user_id = actor.user_id
+        existing.p256dh = body.keys.p256dh
+        existing.auth = body.keys.auth
+    _audit(db, actor.user_id, "push.subscribe", actor.user_id)
+    db.commit()
+    return _push_status(db, actor)
+
+
+@app.post("/api/v1/push/unsubscribe", response_model=PushStatusOut)
+def push_unsubscribe(
+    actor: Actor = Depends(get_actor),
+    db: Session = Depends(get_db),
+):
+    db.query(PushSubscription).filter(
+        PushSubscription.user_id == actor.user_id
+    ).delete(synchronize_session=False)
+    _audit(db, actor.user_id, "push.unsubscribe", actor.user_id)
+    db.commit()
+    return _push_status(db, actor)
+
+
+def _push_status(db: Session, actor: Actor) -> PushStatusOut:
+    count = (
+        db.query(PushSubscription)
+        .filter(PushSubscription.user_id == actor.user_id)
+        .count()
+    )
+    return PushStatusOut(
+        enabled=_push_ready(),
+        vapid_public_key=settings.vapid_public_key,
+        lead_minutes=settings.push_lead_minutes,
+        subscriptions=count,
+    )
+
+
+@app.get("/api/v1/push/status", response_model=PushStatusOut)
+def push_status(actor: Actor = Depends(get_actor), db: Session = Depends(get_db)):
+    return _push_status(db, actor)
+
+
+async def _push_scheduler() -> None:
+    """Раз в 30 с ищет приёмы, до которых осталось push_lead_minutes."""
+    while True:
+        await asyncio.sleep(30)
+        if not _push_ready():
+            continue
+        try:
+            await asyncio.to_thread(_run_push_cycle)
+        except Exception:  # noqa: BLE001 — цикл не должен умирать
+            log.exception("Планировщик push упал, повторю через 30 с")
+
+
+def _run_push_cycle() -> None:
+    db = SessionLocal()
+    try:
+        subs = db.query(PushSubscription).all()
+        if not subs:
+            return
+
+        now = datetime.now()
+        lead = timedelta(minutes=settings.push_lead_minutes)
+        window_lo = now + lead - timedelta(seconds=25)
+        window_hi = now + lead + timedelta(seconds=25)
+        today = now.date()
+
+        by_user: dict[str, list[PushSubscription]] = {}
+        for sub in subs:
+            by_user.setdefault(sub.user_id, []).append(sub)
+
+        for user_id, user_subs in by_user.items():
+            try:
+                occurrences = _schedule_occurrences(db, user_id, today, today)
+            except Exception:  # noqa: BLE001
+                log.exception("Не посчитал расписание для %s", user_id)
+                continue
+            for occ in occurrences:
+                if occ.status not in ("upcoming", "due"):
+                    continue
+                if not (window_lo <= occ.at <= window_hi):
+                    continue
+                key = f"{user_id}:{occ.schedule_id}:{occ.at.isoformat()}"
+                if key in _PUSH_SENT:
+                    continue
+                if len(_PUSH_SENT) > _PUSH_SENT_LIMIT:
+                    _PUSH_SENT.clear()
+                _PUSH_SENT[key] = time.time()
+
+                payload = {
+                    "title": "💊 Время приёма",
+                    "body": (
+                        f"{occ.name}{', ' + occ.dosage if occ.dosage else ''} — "
+                        f"сегодня в {occ.at.strftime('%H:%M')}"
+                    ),
+                    "tag": f"dose-{occ.schedule_id}-{occ.at.isoformat()}",
+                    "url": "/",
+                }
+                for sub in user_subs:
+                    _send_push(db, sub, payload)
+    finally:
+        db.close()
 
 
 # ---------- дозы ----------

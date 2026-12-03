@@ -173,6 +173,20 @@ class Medication(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
+class PushSubscription(Base):
+    """Подписка Web Push: браузер отдаёт endpoint и ключи шифрования."""
+
+    __tablename__ = "push_subscriptions"
+    __table_args__ = (UniqueConstraint("endpoint", name="uq_push_endpoint"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, ForeignKey("users.id"), index=True, nullable=False)
+    endpoint = Column(String, nullable=False)
+    p256dh = Column(String, nullable=False)  # ключ шифрования сообщения
+    auth = Column(String, nullable=False)    # секрет авторизации
+    created_at = Column(DateTime, default=_utcnow)
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 

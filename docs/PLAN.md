@@ -124,7 +124,7 @@
 | 5 | Мини-датасет (30–50 клипов), FTO, **подача заявки** | ⬜ |
 | APK | JDK 21 + Android SDK 35, Capacitor 7, два debug-APK собраны | ✅ |
 
-Тесты: **35 passed**. Запуск: `uvicorn backend.app.main:app` → http://localhost:8000
+Тесты: **115 passed**. Запуск: `uvicorn backend.app.main:app` → http://localhost:8000
 
 ## Что выкидываем ради скорости
 

@@ -10,6 +10,9 @@ python-dotenv>=1.0
 httpx>=0.27
 PyJWT>=2.8
 
+# Web Push (уведомления о приёме в фоне)
+pywebpush>=1.10
+
 # Видеоконвейер — модели лежат в ./models/
 numpy>=1.26
 opencv-python>=4.9

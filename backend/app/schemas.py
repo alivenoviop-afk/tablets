@@ -255,6 +255,23 @@ class OccurrenceOut(BaseModel):
     dose_id: str | None = None
 
 
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=10)
+    auth: str = Field(min_length=5)
+
+
+class PushSubscribeIn(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=2048)
+    keys: PushKeys
+
+
+class PushStatusOut(BaseModel):
+    enabled: bool
+    vapid_public_key: str = ""
+    lead_minutes: int = 0
+    subscriptions: int = 0
+
+
 class EmailStartIn(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     role: Role = Role.GUARDIAN

@@ -148,4 +148,4 @@ POST /organizations/{id}/members
 ## Тесты
 
 `tests/test_auth.py` — 13 тестов: cookie, JWT, ротация/отзыв refresh, logout,
-4 magic-link сценария, 2 саморегистрации, Google-демо, state. Всего **57 тестов**.
+4 magic-link сценария, 2 саморегистрации, Google-демо, state. Всего **115 тестов**.
