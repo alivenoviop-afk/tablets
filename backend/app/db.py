@@ -163,6 +163,9 @@ class Medication(Base):
     dosage = Column(String, default="")
     mode = Column(String, default="times")
     times = Column(JSON, default=list)            # ["08:00", "20:00"]
+    # Дни недели курса: [0..6], где 0 — понедельник.
+    # Пустой список = принимать в любой день (обратная совместимость).
+    weekdays = Column(JSON, default=list)
     interval_hours = Column(Float, nullable=True)  # для mode=interval
     anchor_time = Column(String, default="08:00")  # для mode=interval
     specific = Column(JSON, default=list)          # ["2026-11-28T09:00", ...]
@@ -305,6 +308,7 @@ def _migrate_medication_schedules(connection, text) -> None:
         "interval_hours": "FLOAT",
         "anchor_time": "VARCHAR DEFAULT '08:00'",
         "specific": "JSON DEFAULT '[]'",
+        "weekdays": "JSON DEFAULT '[]'",
         "start_date": "VARCHAR DEFAULT ''",
         "duration_days": "INTEGER DEFAULT 7",
         "note": "VARCHAR DEFAULT ''",

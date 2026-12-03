@@ -1102,6 +1102,37 @@ async function finalizeCheck() {
 
 // ---------- опекун ----------
 
+const WEEKDAYS_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+/** Чекбоксы дней недели: квадратики, которые светятся выбранными. */
+function weekdayChecksHTML(selected) {
+  return WEEKDAYS_SHORT.map((label, i) => {
+    const on = (selected || []).indexOf(i) >= 0;
+    return `<label class="chip day${on ? " on" : ""}">
+      <input type="checkbox" value="${i}" ${on ? "checked" : ""}>${label}
+    </label>`;
+  }).join("");
+}
+
+function readWeekdays() {
+  return [...document.querySelectorAll("#sc-weekdays input:checked")]
+    .map((i) => Number(i.value));
+}
+
+/** Длительность курса: недели, если дни кратны 7, иначе дни. */
+function courseLabel(days) {
+  const d = Number(days) || 0;
+  const unit = d % 7 === 0 && d > 0 ? "нед." : "дн.";
+  return `курс ${d} ${unit}`;
+}
+
+function weekdaysLabel(list) {
+  if (!list || !list.length) return "";
+  return " · " + list.map((n) => WEEKDAYS_SHORT[n]).join(", ");
+}
+
+
+
 async function guardianView() {
   let patients = [];
   let doses = [];
@@ -1464,7 +1495,7 @@ async function patientProfileView() {
           <div>
             <strong>${esc(m.name)}${m.dosage ? " · " + esc(m.dosage) : ""}</strong>
             <div class="muted">${schedSummary(m)}</div>
-            <div class="muted">курс ${m.duration_days} дн${m.start_date ? " с " + esc(m.start_date) : ""}</div>
+            <div class="muted">${courseLabel(m.duration_days)}${weekdaysLabel(m.weekdays)}</div>
             ${m.note ? `<div class="muted">${esc(m.note)}</div>` : ""}
           </div>
           <span class="row">
@@ -1536,7 +1567,15 @@ async function patientProfileView() {
         <label>Название<input id="sc-name" placeholder="Амоксициллин"></label>
         <div class="row">
           <label style="flex:1">Доза<input id="sc-dosage" placeholder="500 мг"></label>
-          <label style="flex:1">Длительность курса, дней<input id="sc-duration" type="number" min="1" max="366" value="7"></label>
+          <label style="flex:1">Длительность курса
+            <span class="row" style="margin-top:6px">
+              <input id="sc-duration" type="number" min="1" max="366" value="7" style="flex:1">
+              <select id="sc-unit" style="flex:1">
+                <option value="7">недель</option>
+                <option value="1">дней</option>
+              </select>
+            </span>
+          </label>
         </div>
         <label>Дата начала курса<input id="sc-start" type="date"></label>
         <label>Как считать время
@@ -1546,6 +1585,12 @@ async function patientProfileView() {
             <option value="specific">Точные даты и время</option>
           </select>
         </label>
+
+        <div>
+          <div class="muted" style="margin-bottom:6px">Дни недели приёма</div>
+          <div class="chips" id="sc-weekdays">${weekdayChecksHTML([])}</div>
+          <div class="muted" id="wd-hint" style="margin-top:6px">Ничего не отмечено — приём в любой день</div>
+        </div>
 
         <div id="sc-times-box">
           <div class="muted" style="margin-bottom:6px">Времена приёма (можно несколько)</div>
@@ -1757,8 +1802,12 @@ function collectMedication() {
     interval_hours: mode === "interval" ? Number($("#sc-interval").value) : null,
     anchor_time: $("#sc-anchor").value || "08:00",
     specific: [...$("#sc-specific").querySelectorAll("input")].map((i) => i.value).filter(Boolean),
+    weekdays: readWeekdays(),
     start_date: $("#sc-start").value,
-    duration_days: Math.max(1, Number($("#sc-duration").value) || 7),
+    duration_days: Math.max(
+      1,
+      Math.round((Number($("#sc-duration").value) || 1) * Number($("#sc-unit").value || 7))
+    ),
     note: $("#sc-note").value.trim(),
   };
   if (mode === "times" && !body.times.length) throw new Error("Добавьте хотя бы одно время");
@@ -1770,7 +1819,14 @@ function collectMedication() {
 function fillMedicationForm(med) {
   $("#sc-name").value = med.name;
   $("#sc-dosage").value = med.dosage || "";
-  $("#sc-duration").value = med.duration_days || 7;
+  const days = Number(med.duration_days) || 7;
+  if (days % 7 === 0 && days > 0) {
+    $("#sc-duration").value = days / 7;
+    $("#sc-unit").value = "7";
+  } else {
+    $("#sc-duration").value = days;
+    $("#sc-unit").value = "1";
+  }
   $("#sc-start").value = med.start_date || "";
   $("#sc-mode").value = med.mode || "times";
   $("#sc-anchor").value = med.anchor_time || "08:00";
@@ -1784,13 +1840,30 @@ function fillMedicationForm(med) {
   specific.innerHTML = "";
   ((med.specific && med.specific.length) ? med.specific : [""])
     .forEach((d) => specific.appendChild(schedSpecificRow(d)));
+  fillWeekdays(med.weekdays || []);
   syncMedMode();
+}
+
+function fillWeekdays(selected) {
+  const box = document.querySelector("#sc-weekdays");
+  if (box) box.innerHTML = weekdayChecksHTML(selected || []);
+  updateWeekdayHint();
+}
+
+function updateWeekdayHint() {
+  const hint = document.querySelector("#wd-hint");
+  if (!hint) return;
+  const picked = readWeekdays();
+  hint.textContent = picked.length
+    ? "Принимается в: " + picked.map((n) => WEEKDAYS_SHORT[n]).join(", ")
+    : "Ничего не отмечено — приём в любой день";
 }
 
 function resetMedicationForm() {
   S.editMedId = null;
   ["#sc-name", "#sc-dosage", "#sc-note"].forEach((s) => ($(s).value = ""));
-  $("#sc-duration").value = 7;
+  $("#sc-duration").value = 1;
+  $("#sc-unit").value = "7";
   $("#sc-start").value = new Date().toISOString().slice(0, 10);
   $("#sc-mode").value = "times";
   const times = $("#sc-times");
@@ -1799,6 +1872,7 @@ function resetMedicationForm() {
   const specific = $("#sc-specific");
   specific.innerHTML = "";
   specific.appendChild(schedSpecificRow(""));
+  fillWeekdays([]);
   $("#sched-save").textContent = "Добавить лекарство";
   $("#sched-cancel").style.display = "none";
   syncMedMode();
@@ -1843,6 +1917,18 @@ function bindMedicationEditor() {
 
   const start = $("#sc-start");
   if (!start.value) start.value = new Date().toISOString().slice(0, 10);
+
+  // Чекбоксы дней недели: переключаем подсветку и подсказку
+  const weekBox = document.querySelector("#sc-weekdays");
+  if (weekBox && !weekBox.children.length) weekBox.innerHTML = weekdayChecksHTML([]);
+  if (weekBox) {
+    weekBox.onchange = (e) => {
+      const label = e.target && e.target.closest ? e.target.closest("label.day") : null;
+      if (label) label.classList.toggle("on", !!e.target.checked);
+      updateWeekdayHint();
+    };
+  }
+  updateWeekdayHint();
 }
 
 // ---------- роутер ----------

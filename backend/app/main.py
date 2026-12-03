@@ -1266,6 +1266,7 @@ def add_medication(
         dosage=body.dosage,
         mode=body.mode,
         times=body.times if body.mode == "times" else [],
+        weekdays=body.weekdays,
         interval_hours=body.interval_hours if body.mode == "interval" else None,
         anchor_time=body.anchor_time,
         specific=body.specific if body.mode == "specific" else [],
@@ -1299,6 +1300,7 @@ def update_medication(
     med.dosage = body.dosage
     med.mode = body.mode
     med.times = body.times if body.mode == "times" else []
+    med.weekdays = body.weekdays
     med.interval_hours = body.interval_hours if body.mode == "interval" else None
     med.anchor_time = body.anchor_time
     med.specific = body.specific if body.mode == "specific" else []
@@ -1375,9 +1377,16 @@ def _validate_schedule(body: MedicationIn) -> None:
 
 def _occurrences(sch: Medication, day_from: date, day_to: date) -> list[datetime]:
     """Все моменты приёма лекарства в диапазоне дат (локальное время, naive)."""
+    weekdays = list(sch.weekdays or [])
     start = date.fromisoformat(sch.start_date) if sch.start_date else day_from
     end = start + timedelta(days=max(sch.duration_days or 1, 1))  # последний день курса
     out: list[datetime] = []
+
+    def keep(values: list[datetime]) -> list[datetime]:
+        """Отбрасываем дни, не отмеченные в чекбоксах дней недели."""
+        if not weekdays:
+            return values
+        return [m for m in values if m.weekday() in weekdays]
 
     if sch.mode == "specific":
         for value in sch.specific or []:
@@ -1387,7 +1396,7 @@ def _occurrences(sch: Medication, day_from: date, day_to: date) -> list[datetime
                 continue
             if day_from <= moment.date() <= day_to:
                 out.append(moment)
-        return sorted(out)
+        return sorted(keep(out))
 
     lo = max(start, day_from)
     hi = min(end, day_to + timedelta(days=1))  # [lo, hi)
@@ -1407,21 +1416,23 @@ def _occurrences(sch: Medication, day_from: date, day_to: date) -> list[datetime
         while moment < course_end and moment < window_hi:
             if moment >= window_lo:
                 out.append(moment)
-                if len(out) >= 500:
+                if len(out) >= 1000:
                     break
             moment += step
-        return out
+        return keep(out)
 
     # mode == "times"
     day = lo
     while day < hi:
-        for value in sch.times or []:
-            if not _TIME_RE.match(str(value)):
-                continue
-            hour, minute = str(value).split(":")
-            out.append(datetime.combine(day, dtime(int(hour), int(minute))))
-            if len(out) >= 500:
-                return sorted(out)
+        # день недели проверяем заранее — не тратим лимит на отброшенные дни
+        if not weekdays or day.weekday() in weekdays:
+            for value in sch.times or []:
+                if not _TIME_RE.match(str(value)):
+                    continue
+                hour, minute = str(value).split(":")
+                out.append(datetime.combine(day, dtime(int(hour), int(minute))))
+                if len(out) >= 500:
+                    return sorted(out)
         day += timedelta(days=1)
     return sorted(out)
 

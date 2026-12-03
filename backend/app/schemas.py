@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .pipeline.fsm import EventType, Verdict
 from .rbac import Role
@@ -216,12 +216,22 @@ class MedicationIn(BaseModel):
     dosage: str = Field(default="", max_length=60)
     mode: str = Field(default="times", pattern="^(times|interval|specific)$")
     times: list[str] = Field(default_factory=list)          # "ЧЧ:ММ"
+    # Дни недели курса: 0 = понедельник … 6 = воскресенье. Пусто = каждый день.
+    weekdays: list[int] = Field(default_factory=list)
     interval_hours: float | None = Field(default=None, gt=0, le=168)
     anchor_time: str = Field(default="08:00", max_length=5)
     specific: list[str] = Field(default_factory=list)       # ISO "YYYY-MM-DDTHH:MM"
     start_date: str = Field(default="", max_length=10)      # YYYY-MM-DD
     duration_days: int = Field(default=7, ge=1, le=366)
     note: str = Field(default="", max_length=240)
+
+    @field_validator("weekdays")
+    @classmethod
+    def _check_weekdays(cls, value: list[int]) -> list[int]:
+        if len(value) > 7 or any(v < 0 or v > 6 for v in value):
+            raise ValueError("дни недели задаются числами от 0 до 6")
+        # без дублей и по возрастанию — чтобы форма и API совпадали
+        return sorted(set(value))
 
 
 class MedicationOut(BaseModel):
@@ -231,6 +241,7 @@ class MedicationOut(BaseModel):
     dosage: str
     mode: str
     times: list[str]
+    weekdays: list[int]
     interval_hours: float | None
     anchor_time: str
     specific: list[str]

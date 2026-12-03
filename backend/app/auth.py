@@ -249,16 +249,24 @@ def google_auth_url(state: str) -> str:
 
 async def fetch_google_userinfo(code: str) -> dict:
     async with httpx.AsyncClient(timeout=15) as client:
-        token_response = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "code": code,
-                "client_id": settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "redirect_uri": settings.google_redirect_uri,
-                "grant_type": "authorization_code",
-            },
-        )
+        try:
+            token_response = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": settings.google_client_id,
+                    "client_secret": settings.google_client_secret,
+                    "redirect_uri": settings.google_redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+        except httpx.HTTPError as exc:
+            # Сетевой сбой (getaddrinfo failed и т.п.) иначе превращался в 500.
+            log.exception("Google недоступен при обмене кода")
+            raise HTTPException(
+                502, "Сервер не может связаться с Google. Попробуйте позже."
+            ) from exc
+
         if token_response.status_code >= 400:
             raise HTTPException(502, "Не удалось обменять код Google на токен")
         # Ответ может быть не JSON или без access_token — тогда был KeyError → 500.
@@ -269,10 +277,18 @@ async def fetch_google_userinfo(code: str) -> dict:
         if not access:
             log.exception("Google вернул ответ без access_token: %s", token_response.text[:200])
             raise HTTPException(502, "Не удалось обменять код Google на токен")
-        info_response = await client.get(
-            "https://www.googleapis.com/oauth2/v3/userinfo",
-            headers={"Authorization": f"Bearer {access}"},
-        )
+
+        try:
+            info_response = await client.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access}"},
+            )
+        except httpx.HTTPError as exc:
+            log.exception("Google недоступен при запросе профиля")
+            raise HTTPException(
+                502, "Сервер не может связаться с Google. Попробуйте позже."
+            ) from exc
+
         if info_response.status_code >= 400:
             raise HTTPException(502, "Не удалось получить профиль Google")
         try:

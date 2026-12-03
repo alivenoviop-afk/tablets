@@ -3,7 +3,7 @@
   "appName": "Контроль приёма",
   "webDir": "../web",
   "server": {
-    "url": "https://steven-addresses-logic-lamp.trycloudflare.com",
+    "url": "https://upload-epa-advisory-governor.trycloudflare.com",
     "androidScheme": "https",
     "cleartext": false
   },
