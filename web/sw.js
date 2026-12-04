@@ -1,6 +1,6 @@
 /* Service worker PWA: офлайн-оболочка, данные всегда с сервера. */
 
-const CACHE = "tablets-patient-v36";
+const CACHE = "tablets-patient-v37";
 // Оболочка без версионных query — версии ассетов инвалидируются версией CACHE.
 // /guardian/ обязан быть здесь: иначе офлайн опекуну отдаётся страница пациента.
 const SHELL = [

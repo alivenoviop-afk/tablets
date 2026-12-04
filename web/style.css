@@ -130,6 +130,54 @@ label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 6
 }
 video { width: 100%; height: 100%; object-fit: cover; display: block; }
 
+/* Оверлей-гайды на камере: куда поставить лицо и руку */
+.cam-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cam-circle {
+  position: absolute;
+  border: 3px dashed rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.28) inset;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 8px;
+  animation: cam-pulse 2.4s ease-in-out infinite;
+}
+.cam-circle span {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.cam-circle.face {
+  width: 56%;
+  aspect-ratio: 1;
+  top: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.cam-circle.hand {
+  width: 34%;
+  aspect-ratio: 1;
+  bottom: 7%;
+  right: 6%;
+  animation-delay: 1.2s;
+}
+@keyframes cam-pulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+@media (max-width: 480px) {
+  .cam-circle.hand { width: 38%; }
+}
+
 .verdict {
   border-radius: var(--radius);
   padding: 16px;

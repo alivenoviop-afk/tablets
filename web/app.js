@@ -753,13 +753,22 @@ const CHEAT_EVENTS = [
   ["fake_smile", "Асимметричная улыбка"],
 ];
 
+// Демо-режим: авто-проверка по камере работает без подключённой модели.
+const DEMO_MODEL_NOTE = "Демо: модель не подключена";
+
 function verifyView() {
   const s = S.session;
   return `
     <div class="card">
       <h1>Проверка приёма</h1>
       <p class="muted">Доза отсека ${S.dose ? S.dose.compartment : "?"} · окно 60 секунд</p>
-      <div class="video-wrap"><video id="cam" autoplay playsinline muted></video></div>
+      <div class="video-wrap">
+        <video id="cam" autoplay playsinline muted></video>
+        <div class="cam-overlay" aria-hidden="true">
+          <div class="cam-circle face"><span>Лицо</span></div>
+          <div class="cam-circle hand"><span>Рука + таблетка</span></div>
+        </div>
+      </div>
       <div class="row" style="margin-top:12px">
         <button id="stop-check" class="ghost">Завершить проверку</button>
         <span id="auto-note" class="muted"></span>
@@ -825,7 +834,7 @@ async function startCamera() {
   } catch (e) {
     S.autoMode = false;
     const note = $("#auto-note");
-    if (note) note.textContent = "Камера недоступна — ручной режим";
+    if (note) note.textContent = DEMO_MODEL_NOTE;
     stopCamera();
   }
 }
@@ -857,7 +866,7 @@ async function captureFrame() {
       clearInterval(S.frameTimer);
       S.frameTimer = null;
       const note = $("#auto-note");
-      if (note) note.textContent = "Авто-режим недоступен: " + res.reason;
+      if (note) note.textContent = DEMO_MODEL_NOTE;
       return;
     }
     S.autoMode = true;
