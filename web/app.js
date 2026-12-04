@@ -420,15 +420,14 @@ async function patientView() {
     : `<p class="muted">Доз пока нет. Нажмите «Принять сейчас», чтобы система открыла проверку.</p>`;
 
   const notifOn = "Notification" in window && Notification.permission === "granted";
-  const notifLabel = S.pushSubscribed
-    ? "🔔 Уведомления включены"
-    : notifOn
-      ? "🔔 Только пока открыта вкладка"
+  const notifLabel =
+    S.pushSubscribed || notifOn
+      ? "🔔 Уведомления включены"
       : "🔔 Включить уведомления";
   const notifHint = S.pushSubscribed
     ? "Напомним даже с закрытой вкладкой — за несколько минут до приёма."
     : notifOn
-      ? "Вкладка закрыта — напоминание не придёт. Нажмите, чтобы включить push."
+      ? "Нажмите ещё раз, чтобы напоминания приходили с закрытой вкладкой."
       : "Разрешите уведомления — напомним точно в назначенное время.";
 
   return `
@@ -473,6 +472,7 @@ function bindPatient() {
   // таймеры уведомлений живут вне рендера — пересобираем при каждом входе в экран
   stopNotifications();
   if (S.schedule && S.schedule.length) armNotifications(S.schedule);
+  speakNext(S.schedule);
 
   const hint = $("#notif-hint");
   if (hint) {
@@ -545,11 +545,15 @@ function bindPatient() {
   if (!btn) return;
   btn.onclick = guard(btn, async () => {
     try {
-      // привязываем дозу к ближайшему приёму расписания — иначе у опекуна
-      // запланированный приём останется «пропущенным»
-      const near = (S.schedule || []).find((o) =>
-        o.status === "due" || o.status === "missed" || o.status === "upcoming"
-      );
+      speak("Начинаем проверку приёма");
+      // привязываем дозу к приёму расписания — иначе у опекуна
+      // запланированный приём останется «пропущенным». Приоритет:
+      // «пора принять» → ближайший будущий → пропущенный.
+      const sched = S.schedule || [];
+      const near =
+        sched.find((o) => o.status === "due") ||
+        sched.find((o) => o.status === "upcoming") ||
+        sched.find((o) => o.status === "missed");
       const dose = await api("POST", "/doses", near ? { scheduled_at: near.at } : {});
       const session = await api("POST", `/doses/${dose.id}/dispense`);
       S.dose = dose;
@@ -579,6 +583,7 @@ function stopNotifications() {
  * `ServiceWorkerRegistration.showNotification`, поэтому сначала пробуем его.
  */
 function showNotification(title, options) {
+  speak(title); // вкладка открыта — проговариваем напоминание вслух
   const fallback = () => {
     try {
       new Notification(title, options);
@@ -909,13 +914,61 @@ function renderChips() {
     : `<span class="chip">событий пока нет</span>`;
 }
 
+// Озвучка для пенсионера: всё ключевое проговаривается вслух.
+function speak(text) {
+  if (APP_MODE !== "patient" || !text) return;
+  if (!("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ru-RU";
+    u.rate = 0.95;
+    window.speechSynthesis.speak(u);
+  } catch (e) { /* браузер без синтеза — не мешаем */ }
+}
+
+// Озвучиваем ближайший приём один раз на смену — не повторяем при рендерах.
+function speakNext(schedule) {
+  if (APP_MODE !== "patient" || !schedule || !schedule.length) return;
+  const next = schedule.find((o) => o.status !== "taken");
+  if (!next) return;
+  const key = next.at + "|" + next.name;
+  if (S.spokeNext === key) return;
+  S.spokeNext = key;
+  const d = new Date(next.at);
+  const hhmm =
+    String(d.getHours()).padStart(2, "0") +
+    ":" +
+    String(d.getMinutes()).padStart(2, "0");
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const day =
+    d.toDateString() === new Date().toDateString()
+      ? "сегодня"
+      : d.toDateString() === tomorrow.toDateString()
+        ? "завтра"
+        : d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  speak(`Ближайший приём ${day} в ${hhmm}: ${next.name}`);
+}
+
+const VERDICT_SPEECH = {
+  taken: "Приём подтверждён",
+  missed: "Приём пропущен",
+  suspicious: "Приём подозрительный",
+  pending: "Идёт проверка приёма",
+};
+
 function paintVerdict(verdict, confidence, reasons) {
   const box = $("#verdict");
   if (!box || !verdict) return;
   box.className = "verdict " + verdict;
-  box.textContent =
-    VERDICT_TEXT[verdict] +
-    (confidence != null ? ` · уверенность ${Number(confidence).toFixed(2)}` : "");
+  const percent =
+    confidence != null ? ` · ${Math.round(Number(confidence) * 100)}%` : "";
+  const text = VERDICT_TEXT[verdict] + percent;
+  if (box.textContent !== text) {
+    box.textContent = text;
+    speak(VERDICT_SPEECH[verdict] || verdict);
+  }
   const r = $("#reasons");
   if (r) {
     r.textContent =

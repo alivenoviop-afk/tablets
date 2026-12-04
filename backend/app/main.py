@@ -1615,13 +1615,22 @@ def _schedule_occurrences(
     # Сортируем один раз: дальше статус ищется бинарным поиском.
     # Доза, привязанная к приёму (scheduled_at), хранит локальное время приёма —
     # сравниваем его как есть; свободная доза привязывается по created_at (UTC).
+    # Несколько проверок на один приём → оставляем самую «решённую» дозу,
+    # иначе старая pending-доза перекрывает финальный taken.
     def _dose_key(d: Dose) -> datetime:
         return d.scheduled_at if d.scheduled_at else _to_local(d.created_at)
 
-    pairs = sorted(
-        ((_dose_key(d), d) for d in doses if d.created_at),
-        key=lambda p: p[0],
-    )
+    _STATUS_RANK = {"taken": 3, "suspicious": 2, "missed": 2, "dispensed": 1, "pending": 0}
+    by_time: dict[datetime, Dose] = {}
+    for d in doses:
+        if not d.created_at:
+            continue
+        t = _dose_key(d)
+        prev = by_time.get(t)
+        if prev is None or _STATUS_RANK.get(d.status, 0) > _STATUS_RANK.get(prev.status, 0):
+            by_time[t] = d
+
+    pairs = sorted(by_time.items(), key=lambda p: p[0])
     dose_times = [t for t, _ in pairs]
     doses_sorted = [d for _, d in pairs]
 

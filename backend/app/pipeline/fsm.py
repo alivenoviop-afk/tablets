@@ -278,12 +278,18 @@ class DecisionEngine:
         score = sum(signals[k] for k in keys) / len(keys)
 
         if verdict is Verdict.TAKEN:
-            return round(0.6 + 0.4 * score, 2)
-        if verdict is Verdict.SUSPICIOUS:
-            return round(max(0.3, 0.85 - 0.12 * len(self._suspicions)), 2)
-        if verdict is Verdict.MISSED:
-            return 0.92
-        return round(score, 2)
+            base = 0.6 + 0.4 * score
+        elif verdict is Verdict.SUSPICIOUS:
+            base = 0.85
+        elif verdict is Verdict.MISSED:
+            base = 0.92
+        else:
+            base = score
+
+        # Любое замечание (рука в кармане, таблетка осталась, мимика…)
+        # снижает уверенность — иначе «процент» не отражает качество приёма.
+        penalty = 0.15 * len(self._suspicions)
+        return round(max(0.05, base - penalty), 2)
 
     def _reasons(self, verdict: Verdict, signals: dict[str, bool]) -> list[str]:
         reasons = [r.value for r in sorted(self._suspicions, key=lambda r: r.value)]

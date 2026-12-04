@@ -440,6 +440,39 @@ button.ghost { min-height: 40px; padding: 8px 14px; }
 }
 .alt-role:hover { border-color: var(--brand); }
 
+/* ---------- приложение пенсионера: контраст и крупные кнопки ---------- */
+.mode-patient {
+  --ink: #0b1220;
+  --muted: #3f4f63;
+  --line: #8fa3b8;
+  font-size: 1.12rem;
+}
+.mode-patient .card {
+  border-width: 2px;
+  padding: 18px;
+}
+.mode-patient h1 { font-size: 1.7rem; }
+.mode-patient h2 { font-size: 1.3rem; }
+.mode-patient button,
+.mode-patient .chip { min-height: 62px; }
+.mode-patient .block {
+  padding: 20px;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.mode-patient .ghost {
+  border-width: 2px;
+  font-size: 1.1rem;
+  padding: 14px 18px;
+}
+.mode-patient .tag {
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 6px 12px;
+}
+.mode-patient .role-btn .role-title { font-size: 1.45rem; }
+.mode-patient .role-btn .role-emoji { font-size: 2.6rem; }
+
 @media (max-width: 480px) {
   :root { font-size: 17px; }
   .app { padding: 14px 12px 40px; }
