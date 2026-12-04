@@ -16,6 +16,8 @@ const S = {
   authTab: "login",
   profilePatientId: null,
   editMedId: null,
+  guardianDay: null,  // выбранный день в календаре опекуна (YYYY-MM-DD)
+  openMedForm: false, // открыть форму лекарства после перехода в профиль
   meds: [],
   schedule: [],
   notifTimers: [],
@@ -564,7 +566,7 @@ async function patientView() {
       <div class="item">
         <div>
           <strong>Отсек ${d.compartment}</strong>
-          <div class="muted">${new Date(d.created_at).toLocaleString("ru-RU")}</div>
+          <div class="muted">${d.scheduled_at ? new Date(d.scheduled_at).toLocaleString("ru-RU") : "время не указано"}</div>
         </div>
         ${tag(d.status)}
       </div>`
@@ -698,7 +700,12 @@ function bindPatient() {
   if (!btn) return;
   btn.onclick = guard(btn, async () => {
     try {
-      const dose = await api("POST", "/doses", {});
+      // привязываем дозу к ближайшему приёму расписания — иначе у опекуна
+      // запланированный приём останется «пропущенным»
+      const near = (S.schedule || []).find((o) =>
+        o.status === "due" || o.status === "missed" || o.status === "upcoming"
+      );
+      const dose = await api("POST", "/doses", near ? { scheduled_at: near.at } : {});
       const session = await api("POST", `/doses/${dose.id}/dispense`);
       S.dose = dose;
       S.session = session;
@@ -1122,8 +1129,8 @@ function readWeekdays() {
 /** Длительность курса: недели, если дни кратны 7, иначе дни. */
 function courseLabel(days) {
   const d = Number(days) || 0;
-  const unit = d % 7 === 0 && d > 0 ? "нед." : "дн.";
-  return `курс ${d} ${unit}`;
+  if (d > 0 && d % 7 === 0) return `курс ${d / 7} нед.`;
+  return `курс ${d} дн.`;
 }
 
 function weekdaysLabel(list) {
@@ -1135,50 +1142,152 @@ function weekdaysLabel(list) {
 
 async function guardianView() {
   let patients = [];
-  let doses = [];
   try {
     patients = await api("GET", "/patients");
-    doses = await api("GET", "/doses");
   } catch (e) {
     return errorCard(e.message);
   }
 
   const corporate = !!S.user.org_id;
-  const alerts = doses.filter((d) => d.status === "suspicious" || d.status === "missed");
 
-  const patientName = (id) => {
-    const p = patients.find((x) => x.user_id === id);
-    return p ? p.username : "пациент";
-  };
+  // Расписание всех пациентов на неделю — для ленты и календаря.
+  const perPatient = await Promise.all(
+    patients.map(async (p) => {
+      try {
+        return await api("GET", "/patients/" + p.user_id + "/schedule?days=7");
+      } catch (e) {
+        return [];
+      }
+    })
+  );
 
-  const rows = doses.length
-    ? doses
-        .map(
-          (d) => `
-      <div class="item">
-        <div>
-          <strong>${esc(patientName(d.patient_id))}</strong>
-          <div class="muted">отсек ${d.compartment} · ${new Date(d.created_at).toLocaleString("ru-RU")}</div>
-        </div>
-        ${tag(d.status)}
-      </div>`
-        )
-        .join("")
-    : `<p class="muted">Приёмов пока нет.</p>`;
+  const nameOf = {};
+  patients.forEach((p) => { nameOf[p.user_id] = p.username; });
 
+  const all = [];
+  perPatient.forEach((items, i) =>
+    items.forEach((o) =>
+      all.push(Object.assign({}, o, {
+        patient: patients[i].username,
+        patientId: patients[i].user_id,
+      }))
+    )
+  );
+
+  const dayKey = (d) =>
+    d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const selKey = S.guardianDay || dayKey(todayStart);
+  const selDate = new Date(selKey + "T00:00:00");
+
+  const forDay = (key) =>
+    all
+      .filter((o) => o.at.slice(0, 10) === key)
+      .sort((a, b) => new Date(a.at) - new Date(b.at));
+
+  const todays = forDay(dayKey(todayStart));
+  const selected = forDay(selKey);
+  const takenN = todays.filter((o) => o.status === "taken").length;
+  const missedN = todays.filter((o) => o.status === "missed").length;
+  const suspN = todays.filter((o) => o.status === "suspicious").length;
+  const waitN = todays.filter((o) => o.status === "upcoming" || o.status === "due").length;
+  const alerts = todays.filter((o) => o.status === "missed" || o.status === "suspicious");
+
+  // ---- статистика дня ----
+  const statsCard = `
+    <div class="stats">
+      <div class="stat ok"><b>${takenN}</b>принято</div>
+      <div class="stat wait"><b>${waitN}</b>ожидается</div>
+      <div class="stat bad"><b>${missedN + suspN}</b>пропущено</div>
+    </div>`;
+
+  // ---- требует внимания ----
   const alertBox = alerts.length
     ? `<div class="card"><h2>⚠ Требует внимания</h2>
         ${alerts
           .map(
-            (d) => `<div class="alert">
-              <strong>${esc(patientName(d.patient_id))}</strong> —
-              ${d.status === "suspicious" ? "подозрительный приём" : "пропущенный приём"}
-              <div class="muted">отсек ${d.compartment}</div>
+            (o) => `<div class="alert">
+              <strong>${fmtTime(o.at)} · ${esc(o.name)}</strong>
+              <div class="muted">${esc(o.patient)}${
+                o.status === "suspicious" ? " — подозрительный приём" : " — пропущенный приём"
+              }</div>
             </div>`
           )
           .join("")}
       </div>`
     : "";
+
+  // ---- недельный календарь ----
+  const weekCells = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(todayStart);
+    d.setDate(d.getDate() + i);
+    const key = dayKey(d);
+    const items = forDay(key);
+    const missed = items.filter((o) => o.status === "missed" || o.status === "suspicious").length;
+    const cls = key === selKey ? " on" : missed ? " has-bad" : items.length ? " has-ok" : "";
+    weekCells.push(
+      `<button class="w-day${cls}" data-day="${key}">
+         <span class="w-dow">${d.toLocaleDateString("ru-RU", { weekday: "short" }).replace(".", "")}</span>
+         <span class="w-num">${d.getDate()}</span>
+         <span class="w-cnt">${items.length ? items.length + " приём." : "—"}</span>
+       </button>`
+    );
+  }
+  const weekCard = `
+    <div class="card">
+      <h2>Неделя</h2>
+      <div class="week">${weekCells.join("")}</div>
+      <p class="muted" style="margin-top:8px">Нажмите на день — лента приёмов покажет его.</p>
+    </div>`;
+
+  // ---- лента выбранного дня ----
+  const selTitle =
+    selKey === dayKey(todayStart)
+      ? "Приёмы сегодня"
+      : "Приёмы · " + selDate.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  const timeline = selected.length
+    ? selected
+        .map((o) => {
+          const bad = o.status === "missed" || o.status === "suspicious";
+          const done = o.status === "taken";
+          return `<div class="t-item${bad ? " bad" : done ? " done" : ""}">
+            <div class="t-time">${fmtTime(o.at)}</div>
+            <div class="t-body">
+              <strong>${esc(o.name)}</strong>${o.dosage ? " · " + esc(o.dosage) : ""}
+              <div class="muted">${esc(o.patient)}${o.note ? " · " + esc(o.note) : ""}</div>
+            </div>
+            ${schedTag(o.status)}
+          </div>`;
+        })
+        .join("")
+    : `<p class="muted">В этот день приёмов нет.</p>`;
+
+  // ---- пациенты ----
+  const pCards = patients.length
+    ? patients
+        .map((p) => {
+          const mine = todays.filter((o) => o.patientId === p.user_id);
+          const ok = mine.filter((o) => o.status === "taken").length;
+          const badge = mine.length
+            ? `<span class="p-badge${ok === mine.length ? " ok" : ""}">${ok}/${mine.length} сегодня</span>`
+            : `<span class="p-badge muted">нет приёмов сегодня</span>`;
+          return `<div class="p-card">
+            <div class="p-info">
+              <strong>${esc(p.username)}</strong>
+              ${badge}
+            </div>
+            <span class="row">
+              <button class="ghost" data-patient="${esc(p.user_id)}">Расписание</button>
+              <button class="ghost" data-add-med="${esc(p.user_id)}">+ Лекарство</button>
+            </span>
+          </div>`;
+        })
+        .join("")
+    : `<p class="muted">Пациенты не привязаны.</p>`;
 
   const adminPanel =
     corporate && S.user.role === "org_admin"
@@ -1213,15 +1322,6 @@ async function guardianView() {
           </p>
         </div>`;
 
-  const patientsCard = patients.length
-    ? `<div class="card"><h2>Пациенты (${patients.length})</h2>
-        <div class="chips">${patients.map((p) =>
-          `<button class="chip" data-patient="${esc(p.user_id)}" style="cursor:pointer">${esc(p.username)}</button>`
-        ).join("")}</div>
-        <p class="muted" style="margin-top:10px">Нажмите на пациента, чтобы открыть профиль: лекарства, ссылка для входа, история.</p>
-      </div>`
-    : `<div class="card"><p class="muted">Пациенты не привязаны.</p></div>`;
-
   return `
     <div class="card">
       <h1>${corporate ? "Организация" : "Мой подопечный"}</h1>
@@ -1231,11 +1331,20 @@ async function guardianView() {
         <button class="ghost" id="logout">Выйти</button>
       </div>
     </div>
+    ${statsCard}
     ${alertBox}
-    ${patientsCard}
     <div class="card">
-      <h2>Приёмы</h2>
-      <div class="list">${rows}</div>
+      <h2>${selTitle}</h2>
+      <div class="timeline">${timeline}</div>
+      ${todays.length ? `<p class="muted" style="margin-top:8px">Принято ${takenN} из ${todays.length}${suspN ? ", подозрительных: " + suspN : ""}</p>` : ""}
+    </div>
+    ${weekCard}
+    <div class="card">
+      <h2>Пациенты (${patients.length})</h2>
+      <div class="p-list">${pCards}</div>
+      <p class="muted" style="margin-top:10px">
+        «Расписание» — лекарства, время приёмов и история. «+ Лекарство» — сразу открыть форму нового приёма.
+      </p>
     </div>
     ${patientPanel}
     ${adminPanel}`;
@@ -1245,6 +1354,24 @@ function bindGuardian() {
   document.querySelectorAll("button[data-patient]").forEach((btn) => {
     btn.onclick = () => {
       S.profilePatientId = btn.dataset.patient;
+      S.view = "patient_profile";
+      render();
+    };
+  });
+
+  // день в недельном календаре → фильтруем ленту приёмов
+  document.querySelectorAll("button[data-day]").forEach((btn) => {
+    btn.onclick = () => {
+      S.guardianDay = btn.dataset.day;
+      render(true);
+    };
+  });
+
+  // быстрое создание расписания: сразу в профиль с открытой формой
+  document.querySelectorAll("button[data-add-med]").forEach((btn) => {
+    btn.onclick = () => {
+      S.profilePatientId = btn.dataset.addMed;
+      S.openMedForm = true;
       S.view = "patient_profile";
       render();
     };
@@ -1510,7 +1637,7 @@ async function patientProfileView() {
         <div class="item">
           <div>
             <strong>Отсек ${d.compartment}</strong>
-            <div class="muted">${new Date(d.created_at).toLocaleString("ru-RU")}</div>
+            <div class="muted">${d.scheduled_at ? new Date(d.scheduled_at).toLocaleString("ru-RU") : "время не указано"}</div>
           </div>
           ${tag(d.status)}
         </div>`).join("")
@@ -1630,6 +1757,15 @@ function bindPatientProfile() {
   const id = S.profilePatientId;
   const back = $("#pp-back");
   if (back) back.onclick = () => { S.view = "guardian"; render(); };
+
+  // пришли кнопкой «+ Лекарство» — сразу показываем форму
+  if (S.openMedForm) {
+    S.openMedForm = false;
+    const name = $("#sc-name");
+    const card = name && name.closest(".card");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (name) setTimeout(() => name.focus(), 350);
+  }
 
   const saveData = $("#pp-save");
   if (saveData) {

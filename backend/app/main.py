@@ -1488,8 +1488,13 @@ def _schedule_occurrences(
         .all()
     )
     # Сортируем один раз: дальше статус ищется бинарным поиском.
+    # Доза, привязанная к приёму (scheduled_at), хранит локальное время приёма —
+    # сравниваем его как есть; свободная доза привязывается по created_at (UTC).
+    def _dose_key(d: Dose) -> datetime:
+        return d.scheduled_at if d.scheduled_at else _to_local(d.created_at)
+
     pairs = sorted(
-        ((_to_local(d.created_at), d) for d in doses if d.created_at),
+        ((_dose_key(d), d) for d in doses if d.created_at),
         key=lambda p: p[0],
     )
     dose_times = [t for t, _ in pairs]

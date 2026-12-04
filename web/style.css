@@ -252,7 +252,118 @@ button.ghost { min-height: 40px; padding: 8px 14px; }
   margin-bottom: 8px;
 }
 
+/* ---------- дашборд опекуна: статистика дня ---------- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.stat {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.stat b {
+  display: block;
+  font-size: 1.7rem;
+  line-height: 1.1;
+  margin-bottom: 3px;
+}
+.stat.ok b   { color: var(--ok); }
+.stat.wait b { color: var(--brand); }
+.stat.bad b  { color: var(--bad); }
+
+/* ---------- лента приёмов ---------- */
+.timeline { display: grid; gap: 8px; }
+.t-item {
+  display: grid;
+  grid-template-columns: 58px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.t-item.done { border-left-color: var(--ok); background: #f7fef9; }
+.t-item.bad  { border-left-color: var(--bad); background: #fef6f6; }
+.t-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.t-body { min-width: 0; font-size: 0.95rem; }
+.t-body .muted { font-size: 0.85rem; }
+
+/* ---------- недельный календарь ---------- */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.w-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 2px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  min-height: 74px;
+}
+.w-day .w-dow { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+.w-day .w-num { font-size: 1.05rem; font-weight: 700; }
+.w-day .w-cnt { font-size: 0.68rem; color: var(--muted); }
+.w-day.on        { background: var(--brand); border-color: var(--brand); color: #fff; }
+.w-day.on .w-dow,
+.w-day.on .w-cnt { color: rgba(255,255,255,0.85); }
+.w-day.has-bad   { border-color: var(--bad); }
+.w-day.has-bad .w-cnt { color: var(--bad); font-weight: 700; }
+.w-day.has-ok .w-cnt   { color: var(--ok); }
+.w-day:hover { box-shadow: 0 1px 4px rgba(15,23,42,0.12); }
+
+/* ---------- карточки пациентов ---------- */
+.p-list { display: grid; gap: 8px; }
+.p-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  flex-wrap: wrap;
+}
+.p-info { display: grid; gap: 3px; min-width: 0; }
+.p-badge {
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: #eef2f7;
+  border-radius: 999px;
+  padding: 2px 10px;
+  justify-self: start;
+}
+.p-badge.ok { background: #dcfce7; color: var(--ok); font-weight: 600; }
+.p-card .row { flex-wrap: nowrap; }
+
 @media (max-width: 480px) {
   :root { font-size: 17px; }
   .app { padding: 14px 12px 40px; }
+  .stats { gap: 6px; }
+  .stat b { font-size: 1.4rem; }
+  .t-item { grid-template-columns: 50px 1fr; }
+  .t-item .tag { grid-column: 2; justify-self: start; }
+  .week { gap: 4px; }
+  .w-day { min-height: 66px; }
 }

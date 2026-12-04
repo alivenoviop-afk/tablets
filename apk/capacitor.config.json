@@ -3,7 +3,7 @@
   "appName": "Контроль приёма",
   "webDir": "../web",
   "server": {
-    "url": "https://upload-epa-advisory-governor.trycloudflare.com",
+    "url": "https://watching-amendment-helping-physicians.trycloudflare.com",
     "androidScheme": "https",
     "cleartext": false
   },
