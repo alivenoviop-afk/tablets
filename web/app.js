@@ -548,12 +548,20 @@ function bindPatient() {
       speak("Начинаем проверку приёма");
       // привязываем дозу к приёму расписания — иначе у опекуна
       // запланированный приём останется «пропущенным». Приоритет:
-      // «пора принять» → ближайший будущий → пропущенный.
+      // «пора принять» → сегодняшний пропущенный (чтобы подтверждение его
+      // убирало) → ближайший будущий. Если расписание ещё не загрузилось,
+      // бэкенд подберёт приём сам при создании дозы.
       const sched = S.schedule || [];
+      const now = new Date();
+      const todayKey =
+        now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") +
+        "-" + String(now.getDate()).padStart(2, "0");
       const near =
         sched.find((o) => o.status === "due") ||
-        sched.find((o) => o.status === "upcoming") ||
-        sched.find((o) => o.status === "missed");
+        sched
+          .filter((o) => o.status === "missed" && o.at.slice(0, 10) === todayKey)
+          .sort((a, b) => new Date(a.at) - new Date(b.at))[0] ||
+        sched.find((o) => o.status === "upcoming");
       const dose = await api("POST", "/doses", near ? { scheduled_at: near.at } : {});
       const session = await api("POST", `/doses/${dose.id}/dispense`);
       S.dose = dose;

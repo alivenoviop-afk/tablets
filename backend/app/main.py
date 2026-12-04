@@ -1867,13 +1867,29 @@ def create_dose(
     ensure(patient_id is not None, "Укажи patient_id", 422)
     ensure(can_view_patient(db, actor, patient_id), "Нет доступа к этому пациенту")
 
+    scheduled_at = body.scheduled_at
+    if scheduled_at is None:
+        # Приём не указан — привязываем сами: подтверждение должно закрывать
+        # сегодняшний «пропущенный», а не висеть в списке навсегда.
+        today = datetime.now().date()
+        occs = _schedule_occurrences(db, patient_id, today, today + timedelta(days=7))
+        near = next((o for o in occs if o.status == "due"), None)
+        if near is None:
+            near = next(
+                (o for o in occs if o.status == "missed" and o.at.date() == today),
+                None,
+            )
+        if near is None:
+            near = next((o for o in occs if o.status == "upcoming"), None)
+        scheduled_at = near.at if near else None
+
     dose = Dose(
         id=str(uuid.uuid4()),
         device_id=body.device_id or settings.device_id,
         patient_id=patient_id,
         expected_pill_type=body.expected_pill_type,
         compartment=body.compartment,
-        scheduled_at=body.scheduled_at,
+        scheduled_at=scheduled_at,
         status="pending",
     )
     db.add(dose)
