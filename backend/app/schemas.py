@@ -36,6 +36,12 @@ class LoginIn(BaseModel):
     password: str
 
 
+class DemoLoginIn(BaseModel):
+    """MVP без авторизации: вход одной кнопкой."""
+
+    role: str = "guardian"
+
+
 class TokenOut(BaseModel):
     token: str
     user_id: str

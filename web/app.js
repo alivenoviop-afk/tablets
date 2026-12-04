@@ -240,216 +240,61 @@ function modeLabel() {
 // ---------- экран входа ----------
 
 function loginView() {
+  const isPatient = APP_MODE === "patient";
   return `
     <div class="card">
-      <h1>${APP_MODE === "guardian" ? "Панель опекуна" : "Вход в приложение"}</h1>
-      <div class="tabs" role="tablist">
-        <button class="tab ${S.authTab === "login" ? "active" : ""}" id="tab-login">Вход</button>
-        <button class="tab ${S.authTab === "register" ? "active" : ""}" id="tab-register">Регистрация</button>
-      </div>
+      <h1>${isPatient ? "Приложение пенсионера" : "Панель опекуна"}</h1>
+      <p class="muted">MVP без авторизации — вход в один клик</p>
       <div id="auth-panel" class="grid"></div>
     </div>`;
 }
 
 function loginPanelHtml() {
+  const isPatient = APP_MODE === "patient";
   return `
-    <button class="block" id="do-google">Войти через Google</button>
+    <button class="block role-btn" id="demo-enter">
+      <span class="role-emoji">${isPatient ? "💊" : "👥"}</span>
+      <span class="role-title">${isPatient ? "Я пенсионер" : "Я опекун"}</span>
+      <span class="role-caption">${isPatient ? "мои приёмы и напоминания" : "контроль приёма лекарств"}</span>
+    </button>
     <div class="divider"></div>
-    <label>Email<input id="magic-email" type="email" autocomplete="email" placeholder="you@gmail.com"></label>
-    <button class="ghost block" id="do-magic">Получить ссылку для входа</button>
-    <div id="magic-link-box" class="hint"></div>
-    <div class="divider"></div>
-    <div class="muted">Или по паролю</div>
-    <label>Имя пользователя или email<input id="username" autocomplete="username" placeholder="например: ann"></label>
-    <label>Пароль<input id="password" type="password" autocomplete="current-password" placeholder="минимум 8 символов"></label>
-    <button class="ghost block" id="do-login">Войти</button>`;
-}
-
-function registerPanelHtml() {
-  return `
-    <button class="block" id="do-google">Зарегистрироваться через Google</button>
-    <div class="divider"></div>
-    <div class="row">
-      <label style="flex:1">Имя<input id="reg-first" placeholder="Анна"></label>
-      <label style="flex:1">Фамилия<input id="reg-last" placeholder="Иванова"></label>
-    </div>
-    <label>Тип аккаунта
-      <select id="reg-role">
-        <option value="guardian">Опекун (один подопечный)</option>
-        <option value="org_admin">Опекун с мульти-аккаунтом (организация)</option>
-      </select>
-    </label>
-    <label id="reg-org-label" style="display:none">Название организации
-      <input id="reg-org" placeholder="Например, Клиника А">
-    </label>
-    <label>Email<input id="reg-email" type="email" placeholder="you@gmail.com"></label>
-    <label>Пароль (минимум 8 символов)<input id="reg-password" type="password" autocomplete="new-password"></label>
-    <label>Повторите пароль<input id="reg-password2" type="password" autocomplete="new-password"></label>
-    <button class="block" id="do-register-full">Создать аккаунт</button>
-    <div id="reg-result"></div>
-    <p class="muted">Аккаунт хранится в локальной базе проекта — бесплатно. После создания подтвердите email.</p>`;
+    <a class="block alt-role" href="${isPatient ? "./guardian/" : "../"}">
+      ${isPatient ? "👥 Открыть панель опекуна" : "💊 Открыть приложение пенсионера"} →
+    </a>
+    <p class="muted" style="margin-top:10px;text-align:center">
+      Пароль и регистрация не нужны — это демо-режим.
+    </p>`;
 }
 
 function renderAuthPanel() {
   const box = $("#auth-panel");
   if (!box) return;
-  box.innerHTML = S.authTab === "register" ? registerPanelHtml() : loginPanelHtml();
-  bindAuthPanel();
+  box.innerHTML = loginPanelHtml();
+  bindDemoLogin();
 }
 
 function bindLogin() {
-  $("#tab-login").onclick = () => { S.authTab = "login"; render(); };
-  $("#tab-register").onclick = () => { S.authTab = "register"; render(); };
   renderAuthPanel();
 }
 
-function bindAuthPanel() {
-  const allowed = (data) => {
-    if (APP_MODE === "patient" && data.role !== "patient") {
-      toast("Это приложение для пациентов — откройте сайт опекуна");
-      return false;
+function bindDemoLogin() {
+  const enter = $("#demo-enter");
+  if (!enter) return;
+  enter.onclick = guard(enter, async () => {
+    try {
+      const role = APP_MODE === "patient" ? "patient" : "guardian";
+      const data = await api("POST", "/auth/demo", { role });
+      const me = await api("GET", "/auth/me?role=" + role);
+      saveSession(data.token, me);
+      S.view = homeViewFor(me.role);
+      render();
+      toast("Вы вошли: " + (me.display_name || me.username));
+    } catch (e) {
+      toast(e.message);
     }
-    if (APP_MODE === "guardian" && data.role === "patient") {
-      toast("Войдите как опекун или сотрудник организации");
-      return false;
-    }
-    return true;
-  };
-
-  const loginButton = $("#do-login");
-  if (loginButton) {
-    loginButton.onclick = async () => {
-      try {
-        const username = $("#username").value.trim();
-        const password = $("#password").value;
-        if (!username || !password) throw new Error("Введите логин и пароль");
-        const data = await api("POST", "/auth/login", { username, password });
-        const wanted = APP_MODE === "patient" ? "patient" : "guardian";
-        const me = await api("GET", "/auth/me?role=" + wanted);
-        if (!allowed(me)) return;
-        saveSession(data.token, me);
-        S.view = homeViewFor(me.role);
-        render();
-        toast("Вы вошли как " + me.username);
-      } catch (e) {
-        toast(e.message);
-      }
-    };
-  }
-
-  const googleButton = $("#do-google");
-  if (googleButton) {
-    googleButton.onclick = async () => {
-      try {
-        // на пациентском сайте Google всегда создаёт пациента —
-        // список типов на вкладке регистрации к нему не относится
-        const role = APP_MODE === "patient"
-          ? "patient"
-          : ($("#reg-role") ? $("#reg-role").value : "guardian");
-        const orgName = role === "org_admin"
-          ? ($("#reg-org") ? $("#reg-org").value.trim() : "")
-          : "";
-        const provider = await api(
-          "GET",
-          "/auth/google/start?role=" + role +
-            "&org_name=" + encodeURIComponent(orgName)
-        );
-        window.location.href = provider.url;
-      } catch (e) {
-        toast(e.message);
-      }
-    };
-  }
-
-  const magicButton = $("#do-magic");
-  if (magicButton) {
-    magicButton.onclick = async () => {
-      try {
-        const email = $("#magic-email").value.trim();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Введите корректный email");
-        const response = await api("POST", "/auth/signup", {
-          email,
-          role: APP_MODE === "patient" ? "patient" : "guardian",
-        });
-        const box = $("#magic-link-box");
-        if (response.demo_link) {
-          box.innerHTML = 'Демо-ссылка: <a href="' + response.demo_link +
-            '" style="color:#0f766e;text-decoration:underline">Войти по ссылке</a>';
-          toast("Нажмите на ссылку выше");
-        } else {
-          box.textContent = "Проверьте почту — ссылка отправлена.";
-          toast("Ссылка отправлена на email");
-        }
-      } catch (e) {
-        toast(e.message);
-      }
-    };
-  }
-
-  const roleSelect = $("#reg-role");
-  if (roleSelect) {
-    roleSelect.onchange = () => {
-      const label = $("#reg-org-label");
-      if (label) label.style.display = roleSelect.value === "org_admin" ? "block" : "none";
-    };
-  }
-
-  const registerButton = $("#do-register-full");
-  if (registerButton) {
-    registerButton.onclick = guard(registerButton, async () => {
-      const box = $("#reg-result");
-      try {
-        const email = $("#reg-email").value.trim();
-        const password = $("#reg-password").value;
-        const password2 = $("#reg-password2").value;
-        const first = $("#reg-first").value.trim();
-        const last = $("#reg-last").value.trim();
-
-        if (!first || !last) throw new Error("Укажите имя и фамилию");
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Введите корректный email");
-        if (password.length < 8) throw new Error("Пароль должен быть от 8 символов");
-        if (password !== password2) throw new Error("Пароли не совпадают");
-
-        const role = APP_MODE === "patient"
-          ? "patient"
-          : ($("#reg-role") ? $("#reg-role").value : "guardian");
-        const orgName = role === "org_admin"
-          ? ($("#reg-org") ? $("#reg-org").value.trim() : "")
-          : null;
-        const base = email.split("@")[0].replace(/[^a-zA-Z0-9_]/g, "_") || "user";
-        let created = null;
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const username = attempt === 0
-            ? base
-            : base + "_" + Math.random().toString(36).slice(2, 6);
-          try {
-            created = await api("POST", "/auth/register", {
-              username, password, email,
-              first_name: first, last_name: last, role,
-              org_name: orgName,
-            });
-            break;
-          } catch (err) {
-            if (err.message.includes("уже зарегистрирован")) throw err;
-            if (attempt === 4) throw err;
-          }
-        }
-
-        const link = created && created.demo_link
-          ? 'Подтвердите email: <a href="' + created.demo_link + '">открыть ссылку</a>'
-          : "Мы отправили ссылку на вашу почту.";
-        box.className = "result-ok";
-        box.innerHTML = "✓ Аккаунт создан. " + link +
-          '<br><button class="ghost" id="go-login" style="margin-top:10px">Перейти ко входу</button>';
-        $("#go-login").onclick = () => { S.authTab = "login"; render(); };
-        toast("Аккаунт создан — подтвердите email");
-      } catch (e) {
-        box.className = "result-error";
-        box.textContent = e.message;
-      }
-    });
-  }
+  });
 }
+
 
 function homeViewFor(role) {
   return role === "patient" ? "patient" : "guardian";

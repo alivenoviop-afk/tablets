@@ -77,6 +77,7 @@ from .rbac import (
 from .schemas import (
     AccountOut,
     AccountUpdate,
+    DemoLoginIn,
     DeviceCreate,
     DeviceOut,
     DoseCreate,
@@ -719,6 +720,130 @@ def google_demo(
     response = RedirectResponse(settings.guardian_frontend_url)
     set_auth_cookies(response, access, refresh)
     return response
+
+
+def _demo_guardian(db: Session) -> User:
+    user = (
+        db.query(User)
+        .filter(
+            or_(
+                User.username == "demo-guardian",
+                User.email == "guardian@demo.test",
+            )
+        )
+        .first()
+    )
+    if user is None:
+        user = User(
+            id=str(uuid.uuid4()),
+            username="demo-guardian",
+            password_hash=hash_password(uuid.uuid4().hex),
+            email="guardian@demo.test",
+            first_name="Демо",
+            last_name="Опекун",
+            display_name="Демо-опекун",
+            email_verified=1,
+            is_active=1,
+        )
+        db.add(user)
+        db.commit()
+        db.add(Membership(user_id=user.id, org_id=None, role=Role.GUARDIAN.value))
+        db.commit()
+    return user
+
+
+def _demo_patient(db: Session, guardian: User) -> User:
+    user = db.query(User).filter(User.username == "demo-patient").first()
+    if user is None:
+        user = User(
+            id=str(uuid.uuid4()),
+            username="demo-patient",
+            password_hash=hash_password(uuid.uuid4().hex),
+            email=None,
+            first_name="Пётр",
+            last_name="Демо",
+            display_name="Пётр, 72 года",
+            email_verified=0,
+            is_active=1,
+        )
+        db.add(user)
+        db.commit()  # сначала пользователь: без этого FK на users падает
+        db.add(Membership(user_id=user.id, org_id=None, role=Role.PATIENT.value))
+        db.add(
+            GuardianPatient(
+                guardian_id=guardian.id, patient_id=user.id, org_id=None
+            )
+        )
+        # Демо-расписание, чтобы экраны не открывались пустыми
+        today = date.today().isoformat()
+        db.add(
+            Medication(
+                patient_id=user.id,
+                name="Витамин D",
+                dosage="1000 МЕ",
+                mode="times",
+                times=["10:00"],
+                weekdays=[],
+                interval_hours=None,
+                anchor_time="08:00",
+                specific=[],
+                start_date=today,
+                duration_days=14,
+                note="после еды",
+                active=1,
+            )
+        )
+        db.add(
+            Medication(
+                patient_id=user.id,
+                name="Ибупрофен",
+                dosage="200 мг",
+                mode="times",
+                times=["20:00"],
+                weekdays=[],
+                interval_hours=None,
+                anchor_time="08:00",
+                specific=[],
+                start_date=today,
+                duration_days=14,
+                note="после еды, не на голодный желудок",
+                active=1,
+            )
+        )
+        db.commit()
+    return user
+
+
+@app.post("/api/v1/auth/demo", response_model=TokenOut)
+def demo_login(
+    body: DemoLoginIn,
+    response: Response,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """MVP без авторизации: вход одной кнопкой — опекун или пенсионер."""
+    LIMITER.check(f"demo:{_client_key(request)}", limit=30, window_sec=300)
+
+    guardian = _demo_guardian(db)
+    if body.role == "patient":
+        user = _demo_patient(db, guardian)
+    else:
+        user = guardian
+
+    actor = load_actor(db, user.id, user.username)
+    access, refresh = issue_token_pair(db, user.id)
+    set_auth_cookies(response, access, refresh)
+    return TokenOut(
+        token=access,
+        user_id=user.id,
+        username=user.username,
+        role=actor.role,
+        org_id=actor.org_id,
+        email=user.email,
+        email_verified=bool(user.email_verified),
+        display_name=user.display_name,
+        patients=list(actor.patients),
+    )
 
 
 @app.get("/api/v1/auth/me", response_model=TokenOut)
