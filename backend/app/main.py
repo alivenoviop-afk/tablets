@@ -1602,9 +1602,93 @@ def _occurrence_status(
     return "missed", None
 
 
+# Демо-пациент: две таблетки, которые всегда готовы к приёму — «до еды»
+# и «после еды». Сдвигаем время к текущему, пока по лекарству нет дозы.
+_DEMO_WINDOW_MEDS = {
+    "Эналаприл": -20,      # до еды — подходит, когда ещё не ели
+    "Аспирин Кардио": 20,  # после еды — подходит, когда уже поели
+}
+
+
+def _slide_demo_schedule(db: Session, patient_id: str) -> None:
+    """Демо: держим по одной таблетке в окне +/-1.5 часа от «сейчас».
+
+    Иначе при первом входе через час-два окно пустеет и скриншот
+    «По времени сейчас ничего не нужно принимать» повторяется.
+    Сдвигаем только пока по лекарству нет дозы за сегодня — начатый
+    приём не «уезжает».
+    """
+    patient = db.get(User, patient_id)
+    if patient is None or patient.username != "demo-patient":
+        return
+
+    now = datetime.now().replace(second=0, microsecond=0)
+    today = now.date()
+
+    meds = (
+        db.query(Medication)
+        .filter(
+            Medication.patient_id == patient_id,
+            Medication.active == 1,
+            Medication.name.in_(list(_DEMO_WINDOW_MEDS)),
+        )
+        .all()
+    )
+    if not meds:
+        return
+
+    # дозы за сегодня по этим лекарствам — если есть, окно заморожено
+    busy_ids = {str(m.id) for m in meds}
+    taken = {
+        d.schedule_id
+        for d in db.query(Dose)
+        .filter(
+            Dose.patient_id == patient_id,
+            Dose.schedule_id.in_(busy_ids),
+            Dose.created_at >= datetime.combine(today, dtime(0, 0)) - _LOCAL_OFFSET,
+        )
+        .all()
+    }
+
+    changed = False
+    for med in meds:
+        if str(med.id) in taken:
+            continue
+        offset = _DEMO_WINDOW_MEDS.get(med.name, 0)
+        target = now + timedelta(minutes=offset)
+        # не выходим за границу суток (иначе точка «вчера» не попадёт в день)
+        if target.date() != today:
+            target = now
+        new_time = target.strftime("%H:%M")
+
+        current = (med.times or [""])[0]
+        # оставляем в покое, только если время стоит «правильно»:
+        # «после еды» — впереди (0..80 мин), «до еды» — недавно прошло (0..80 мин)
+        try:
+            h, m = current.split(":")
+            cur_dt = now.replace(hour=int(h), minute=int(m))
+            diff_min = (cur_dt - now).total_seconds() / 60
+            if offset >= 0:
+                keep = 0 <= diff_min <= 80
+            else:
+                keep = -80 <= diff_min <= 0
+            if keep:
+                continue
+        except (ValueError, AttributeError):
+            pass
+        if current == new_time:
+            continue
+        med.times = [new_time]
+        changed = True
+
+    if changed:
+        db.commit()
+
+
 def _schedule_occurrences(
     db: Session, patient_id: str, day_from: date, day_to: date
 ) -> list[OccurrenceOut]:
+    _slide_demo_schedule(db, patient_id)
     meds = (
         db.query(Medication)
         .filter(Medication.patient_id == patient_id, Medication.active == 1)
