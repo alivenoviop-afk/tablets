@@ -321,3 +321,6 @@ class HealthOut(BaseModel):
     offline_queue: int
     active_sessions: int
     users: int
+    # диагностика часового пояса сервера: расписание живёт в локальном времени
+    server_time: str = ""
+    server_tz: str = ""

@@ -5,6 +5,7 @@ import bisect
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import smtplib
@@ -362,6 +363,8 @@ def _health_payload(db: Session) -> HealthOut:
         offline_queue=VIRTUAL_DISPENSER.queue_size,
         active_sessions=len(ENGINES),
         users=db.query(User).count(),
+        server_time=datetime.now().isoformat(timespec="seconds"),
+        server_tz=os.environ.get("TZ", ""),
     )
 
 
