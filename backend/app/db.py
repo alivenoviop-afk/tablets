@@ -225,6 +225,9 @@ class Dose(Base):
     expected_pill_type = Column(String, nullable=True)
     compartment = Column(Integer, default=0)
     scheduled_at = Column(DateTime, nullable=True)
+    # Точка расписания (medications.id): без неё две таблетки на одно время
+    # «подтверждаются» одновременно — доза знает только время.
+    schedule_id = Column(String, nullable=True, index=True)
     status = Column(String, default="pending", index=True)
     created_at = Column(DateTime, default=_utcnow)
 
@@ -290,6 +293,10 @@ def init_db() -> None:
                     connection.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
 
             _migrate_medication_schedules(connection, text)
+
+            dose_columns = {row[1] for row in connection.execute(text("PRAGMA table_info(doses)"))}
+            if dose_columns and "schedule_id" not in dose_columns:
+                connection.execute(text("ALTER TABLE doses ADD COLUMN schedule_id VARCHAR"))
 
 
 def _migrate_medication_schedules(connection, text) -> None:

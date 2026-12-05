@@ -774,42 +774,50 @@ def _demo_patient(db: Session, guardian: User) -> User:
                 guardian_id=guardian.id, patient_id=user.id, org_id=None
             )
         )
-        # Демо-расписание, чтобы экраны не открывались пустыми
+        # Демо-расписание: два лекарства всегда в окне приёма (+/-1.5 часа),
+        # чтобы можно было сразу протестировать выбор таблетки.
         today = date.today().isoformat()
-        db.add(
-            Medication(
+        now = datetime.now()
+
+        def _slot(minutes: int) -> str:
+            """Время сегодня: не выходим за границу суток."""
+            t = now + timedelta(minutes=minutes)
+            if t.date() != now.date():
+                t = now
+            return t.strftime("%H:%M")
+
+        def _med(**kw) -> Medication:
+            base = dict(
                 patient_id=user.id,
-                name="Витамин D",
-                dosage="1000 МЕ",
                 mode="times",
-                times=["10:00"],
+                times=["08:00"],
                 weekdays=[],
                 interval_hours=None,
                 anchor_time="08:00",
                 specific=[],
                 start_date=today,
                 duration_days=14,
-                note="после еды",
+                note="",
                 active=1,
             )
-        )
-        db.add(
-            Medication(
-                patient_id=user.id,
-                name="Ибупрофен",
-                dosage="200 мг",
-                mode="times",
-                times=["20:00"],
-                weekdays=[],
-                interval_hours=None,
-                anchor_time="08:00",
-                specific=[],
-                start_date=today,
-                duration_days=14,
-                note="после еды, не на голодный желудок",
-                active=1,
-            )
-        )
+            base.update(kw)
+            return Medication(**base)
+
+        # 1-2: обычный режим «каждый день»
+        db.add(_med(name="Витамин D", dosage="1000 МЕ", times=["10:00"],
+                    note="после еды"))
+        db.add(_med(name="Ибупрофен", dosage="200 мг", times=["20:00"],
+                    note="после еды, не на голодный желудок"))
+        # 3-4: в окне +/-1.5 часа от «сейчас» — готовы к выбору
+        db.add(_med(name="Эналаприл", dosage="5 мг", times=[_slot(-30)]))
+        db.add(_med(name="Аспирин Кардио", dosage="100 мг", times=[_slot(25)],
+                    note="после еды, запивать водой"))
+        # 5: режим «каждые N часов»
+        db.add(_med(name="Магний B6", dosage="200 мг", mode="interval",
+                    interval_hours=8, anchor_time=_slot(-30)))
+        # 6: только в выбранные дни недели (пн, ср, пт, вс)
+        db.add(_med(name="Кальций D3", dosage="600 мг", times=["19:00"],
+                    weekdays=[0, 2, 4, 6], note="после еды"))
         db.commit()
     return user
 
@@ -829,6 +837,10 @@ def demo_login(
         user = _demo_patient(db, guardian)
     else:
         user = guardian
+        # если демо-пациента удалили (например, при сбросе БД),
+        # пересоздаём — иначе дашборд опекуна останется пустым
+        if not load_actor(db, user.id, user.username).patients:
+            _demo_patient(db, guardian)
 
     actor = load_actor(db, user.id, user.username)
     access, refresh = issue_token_pair(db, user.id)
@@ -1621,23 +1633,54 @@ def _schedule_occurrences(
         return d.scheduled_at if d.scheduled_at else _to_local(d.created_at)
 
     _STATUS_RANK = {"taken": 3, "suspicious": 2, "missed": 2, "dispensed": 1, "pending": 0}
+
+    def _keep(store: dict, key, d: Dose) -> None:
+        prev = store.get(key)
+        if prev is None or _STATUS_RANK.get(d.status, 0) > _STATUS_RANK.get(prev.status, 0):
+            store[key] = d
+
+    # Дозы, привязанные к конкретной точке расписания, — точно знаем, какому
+    # лекарству принадлежат: две таблетки на одно время не «подтверждаются»
+    # вместе. Дозы без привязки (старые, API) ищем по времени, как раньше.
     by_time: dict[datetime, Dose] = {}
+    by_sched: dict[tuple[str, datetime], Dose] = {}
     for d in doses:
         if not d.created_at:
             continue
         t = _dose_key(d)
-        prev = by_time.get(t)
-        if prev is None or _STATUS_RANK.get(d.status, 0) > _STATUS_RANK.get(prev.status, 0):
-            by_time[t] = d
+        if d.schedule_id:
+            # medication.id — int, колонка — строка: нормализуем ключ
+            _keep(by_sched, (str(d.schedule_id), t), d)
+        else:
+            _keep(by_time, t, d)
 
     pairs = sorted(by_time.items(), key=lambda p: p[0])
     dose_times = [t for t, _ in pairs]
     doses_sorted = [d for _, d in pairs]
 
+    # отсортированные списки доз на каждую точку расписания
+    sched_lists: dict[str, list[tuple[datetime, Dose]]] = {}
+    for (sid, t), d in by_sched.items():
+        sched_lists.setdefault(sid, []).append((t, d))
+    for rows in sched_lists.values():
+        rows.sort(key=lambda p: p[0])
+    sched_times: dict[str, list[datetime]] = {}
+    sched_doses: dict[str, list[Dose]] = {}
+    for sid, rows in sched_lists.items():
+        sched_times[sid] = [t for t, _ in rows]
+        sched_doses[sid] = [d for _, d in rows]
+
     items: list[OccurrenceOut] = []
     for sch in meds:
+        # дозы именно этого лекарства; если ни одна не попала в окно точки —
+        # откатываемся к старым дозам без привязки (фоллбэк по времени)
+        s_times = sched_times.get(str(sch.id), [])
+        s_doses = sched_doses.get(str(sch.id), [])
         for at in _occurrences(sch, day_from, day_to):
-            status, dose_id = _occurrence_status(at, dose_times, doses_sorted)
+            status, dose_id = _occurrence_status(at, s_times, s_doses)
+            if dose_id is None:
+                # дозы без привязки к точке (старые/через API) — по времени
+                status, dose_id = _occurrence_status(at, dose_times, doses_sorted)
             items.append(
                 OccurrenceOut(
                     schedule_id=sch.id,
@@ -1868,6 +1911,7 @@ def create_dose(
     ensure(can_view_patient(db, actor, patient_id), "Нет доступа к этому пациенту")
 
     scheduled_at = body.scheduled_at
+    schedule_id = body.schedule_id
     if scheduled_at is None:
         # Приём не указан — привязываем сами: подтверждение должно закрывать
         # сегодняшний «пропущенный», а не висеть в списке навсегда.
@@ -1882,6 +1926,8 @@ def create_dose(
         if near is None:
             near = next((o for o in occs if o.status == "upcoming"), None)
         scheduled_at = near.at if near else None
+        if near is not None:
+            schedule_id = near.schedule_id
 
     dose = Dose(
         id=str(uuid.uuid4()),
@@ -1890,6 +1936,7 @@ def create_dose(
         expected_pill_type=body.expected_pill_type,
         compartment=body.compartment,
         scheduled_at=scheduled_at,
+        schedule_id=str(schedule_id) if schedule_id is not None else None,
         status="pending",
     )
     db.add(dose)

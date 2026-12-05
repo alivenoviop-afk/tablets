@@ -134,6 +134,8 @@ class DoseCreate(BaseModel):
     device_id: str | None = None
     compartment: int = Field(default=0, ge=0, le=11)
     scheduled_at: datetime | None = None
+    # точка расписания: шлём как id (int) или строку — принимаем оба
+    schedule_id: int | str | None = None
     patient_id: str | None = None
     expected_pill_type: str | None = Field(default=None, max_length=64)
 

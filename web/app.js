@@ -834,8 +834,8 @@ function intakeView() {
                ? `<div class="stack" style="margin-top:10px">${pills
                    .map(
                      (o) => `<button class="pill-choice${
-                       S.intake.pill && S.intake.pill.at === o.at ? " on" : ""
-                     }" data-pill="${esc(o.at)}">
+                       S.intake.pill && pillKey(S.intake.pill) === pillKey(o) ? " on" : ""
+                     }" data-pill="${esc(pillKey(o))}">
                        <strong>${esc(o.name)}</strong>${o.dosage ? " · " + esc(o.dosage) : ""}
                        <span>${fmtTime(o.at)} · ${waitText(o.at)}${o.note ? " · " + esc(o.note) : ""}</span>
                      </button>`
@@ -873,6 +873,12 @@ function dayKeyLocal(d) {
   );
 }
 
+// Ключ выбора таблетки: лекарства могут назначаться на одно и то же время,
+// поэтому только времени недостаточно — нужна точка расписания.
+function pillKey(o) {
+  return o.schedule_id + "|" + o.at;
+}
+
 function bindIntake() {
   document.querySelectorAll("[data-meal]").forEach((b) => {
     b.onclick = () => {
@@ -892,7 +898,7 @@ function bindIntake() {
   document.querySelectorAll("[data-pill]").forEach((b) => {
     b.onclick = () => {
       const sched = S.schedule || [];
-      S.intake.pill = sched.find((o) => o.at === b.dataset.pill) || null;
+      S.intake.pill = sched.find((o) => pillKey(o) === b.dataset.pill) || null;
       render();
     };
   });
@@ -906,7 +912,10 @@ function bindIntake() {
       try {
         speak("Начинаем проверку приёма");
         const pill = S.intake.pill;
-        const dose = await api("POST", "/doses", { scheduled_at: pill.at });
+        const dose = await api("POST", "/doses", {
+          scheduled_at: pill.at,
+          schedule_id: pill.schedule_id,
+        });
         const session = await api("POST", `/doses/${dose.id}/dispense`);
         S.dose = dose;
         S.session = session;
