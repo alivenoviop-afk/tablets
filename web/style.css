@@ -473,6 +473,42 @@ button.ghost { min-height: 40px; padding: 8px 14px; }
 .mode-patient .role-btn .role-title { font-size: 1.45rem; }
 .mode-patient .role-btn .role-emoji { font-size: 2.6rem; }
 
+/* ---------- диалог приёма ---------- */
+.intake-clock {
+  background: var(--brand);
+  color: var(--brand-ink);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font-size: 1.15rem;
+  text-align: center;
+}
+.intake-clock b { font-size: 1.5rem; }
+.pill-choice {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 16px;
+  min-height: 64px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.pill-choice span { font-size: 0.9rem; color: var(--muted); }
+.pill-choice.on {
+  border-color: var(--brand);
+  background: #e6f4f2;
+  box-shadow: 0 0 0 2px var(--brand) inset;
+}
+.pill-choice:hover { border-color: var(--brand); }
+button.block[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 480px) {
   :root { font-size: 17px; }
   .app { padding: 14px 12px 40px; }

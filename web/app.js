@@ -18,6 +18,7 @@ const S = {
   editMedId: null,
   guardianDay: null,  // выбранный день в календаре опекуна (YYYY-MM-DD)
   openMedForm: false, // открыть форму лекарства после перехода в профиль
+  intake: null,       // диалог приёма: {meal: bool|null, pill: object|null}
   meds: [],
   schedule: [],
   notifTimers: [],
@@ -545,30 +546,11 @@ function bindPatient() {
   if (!btn) return;
   btn.onclick = guard(btn, async () => {
     try {
-      speak("Начинаем проверку приёма");
-      // привязываем дозу к приёму расписания — иначе у опекуна
-      // запланированный приём останется «пропущенным». Приоритет:
-      // «пора принять» → сегодняшний пропущенный (чтобы подтверждение его
-      // убирало) → ближайший будущий. Если расписание ещё не загрузилось,
-      // бэкенд подберёт приём сам при создании дозы.
-      const sched = S.schedule || [];
-      const now = new Date();
-      const todayKey =
-        now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") +
-        "-" + String(now.getDate()).padStart(2, "0");
-      const near =
-        sched.find((o) => o.status === "due") ||
-        sched
-          .filter((o) => o.status === "missed" && o.at.slice(0, 10) === todayKey)
-          .sort((a, b) => new Date(a.at) - new Date(b.at))[0] ||
-        sched.find((o) => o.status === "upcoming");
-      const dose = await api("POST", "/doses", near ? { scheduled_at: near.at } : {});
-      const session = await api("POST", `/doses/${dose.id}/dispense`);
-      S.dose = dose;
-      S.session = session;
-      S.events = [];
-      S.autoMode = null;
-      S.view = "verify";
+      speak("Приём лекарства");
+      // сначала диалог: сверка времени → пища → выбор таблетки,
+      // и только потом камера
+      S.intake = { meal: null, pill: null };
+      S.view = "intake";
       render();
     } catch (e) {
       toast(e.message);
@@ -765,6 +747,180 @@ const CHEAT_EVENTS = [
   ["lip_press", "Сжатые губы"],
   ["fake_smile", "Асимметричная улыбка"],
 ];
+
+// ---------- приём: сверка времени, еда, выбор таблетки ----------
+
+const MEAL_WINDOW_MIN = 90; // окно приёма ±1,5 часа
+
+function intakeView() {
+  const now = new Date();
+  const sched = S.schedule || [];
+  const lo = now.getTime() - MEAL_WINDOW_MIN * 60000;
+  const hi = now.getTime() + MEAL_WINDOW_MIN * 60000;
+
+  const clock =
+    String(now.getHours()).padStart(2, "0") +
+    ":" +
+    String(now.getMinutes()).padStart(2, "0");
+
+  // что можно принять прямо сейчас: ±1,5 часа и ещё не принято
+  const inWindow = sched
+    .filter((o) => {
+      const t = new Date(o.at).getTime();
+      return o.status !== "taken" && t >= lo && t <= hi;
+    })
+    .sort((a, b) => new Date(a.at) - new Date(b.at));
+
+  const nextUp = sched
+    .filter((o) => o.status !== "taken")
+    .sort((a, b) => new Date(a.at) - new Date(b.at))[0];
+
+  const mealTaken = S.intake ? S.intake.meal : null;
+  const wantsMeal = (n) => /после еды|с едой|после приёма пищи/i.test(n || "");
+  const onEmpty = (n) => /натощак|до еды|натощую/i.test(n || "");
+
+  // доступные к выбору: окно времени + условие приёма пищи
+  const pills = inWindow.filter((o) => {
+    if (mealTaken === null) return true;
+    if (mealTaken === false && wantsMeal(o.note)) return false;
+    if (mealTaken === true && onEmpty(o.note)) return false;
+    return true;
+  });
+
+  const waitText = (at) => {
+    const diff = new Date(at).getTime() - now.getTime();
+    const abs = Math.abs(Math.round(diff / 60000));
+    if (abs < 1) return "сейчас";
+    if (diff > 0) return "через " + abs + " мин";
+    return abs + " мин назад";
+  };
+
+  const windowRows = inWindow.length
+    ? inWindow
+        .map(
+          (o) => `<div class="t-item${o.status === "missed" ? " bad" : ""}">
+            <div class="t-time">${fmtTime(o.at)}</div>
+            <div class="t-body">
+              <strong>${esc(o.name)}</strong>${o.dosage ? " · " + esc(o.dosage) : ""}
+              <div class="muted">${waitText(o.at)}${o.note ? " · " + esc(o.note) : ""}</div>
+            </div>
+          </div>`
+        )
+        .join("")
+    : `<p class="muted">По времени сейчас ничего не нужно принимать.${
+        nextUp
+          ? " Ближайший приём: " +
+            (nextUp.at.slice(0, 10) === dayKeyLocal(now) ? "сегодня" : nextUp.at.slice(0, 10)) +
+            " в " + fmtTime(nextUp.at) + " — " + nextUp.name + "."
+          : ""
+      }</p>`;
+
+  const mealBlock =
+    mealTaken === null
+      ? `<div class="card">
+           <h2>Вы уже приняли пищу?</h2>
+           <p class="muted">От этого зависит, какие таблетки можно выпить сейчас.</p>
+           <div class="row">
+             <button class="block" data-meal="1" style="flex:1">Да, принял(а)</button>
+             <button class="block" data-meal="0" style="flex:1">Нет, ещё нет</button>
+           </div>
+         </div>`
+      : `<div class="card">
+           <h2>Какую таблетку хотите выпить?</h2>
+           <p class="muted">Пища: ${mealTaken ? "принята" : "не принята"} ·
+             <button class="ghost" data-meal-reset style="min-height:36px;padding:4px 12px;font-size:.9rem">изменить</button></p>
+           ${
+             pills.length
+               ? `<div class="stack" style="margin-top:10px">${pills
+                   .map(
+                     (o) => `<button class="pill-choice${
+                       S.intake.pill && S.intake.pill.at === o.at ? " on" : ""
+                     }" data-pill="${esc(o.at)}">
+                       <strong>${esc(o.name)}</strong>${o.dosage ? " · " + esc(o.dosage) : ""}
+                       <span>${fmtTime(o.at)} · ${waitText(o.at)}${o.note ? " · " + esc(o.note) : ""}</span>
+                     </button>`
+                   )
+                   .join("")}</div>`
+               : `<p class="muted" style="margin-top:10px">Подходящих таблеток сейчас нет${
+                   mealTaken ? " — после еды" : " — некоторые требуют принять пищу сначала"
+                 }.</p>`
+           }
+         </div>`;
+
+  const canGo = mealTaken !== null && pills.length > 0 && S.intake.pill;
+
+  return `
+    <div class="card">
+      <h1>Приём лекарства</h1>
+      <div class="intake-clock">Сейчас <b>${clock}</b>, ${now.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" })}</div>
+      <p class="muted" style="margin-top:10px">Можно принять в течение полутора часов от назначенного времени:</p>
+      <div class="timeline">${windowRows}</div>
+    </div>
+
+    ${mealBlock}
+
+    <div class="row">
+      <button class="ghost" id="intake-back" style="flex:1">← Назад</button>
+      <button class="block" id="intake-go" style="flex:2" ${canGo ? "" : "disabled"}>▶ Начать проверку с камерой</button>
+    </div>`;
+}
+
+function dayKeyLocal(d) {
+  return (
+    d.getFullYear() +
+    "-" + String(d.getMonth() + 1).padStart(2, "0") +
+    "-" + String(d.getDate()).padStart(2, "0")
+  );
+}
+
+function bindIntake() {
+  document.querySelectorAll("[data-meal]").forEach((b) => {
+    b.onclick = () => {
+      S.intake.meal = b.dataset.meal === "1";
+      S.intake.pill = null;
+      render();
+    };
+  });
+  const reset = document.querySelector("[data-meal-reset]");
+  if (reset) {
+    reset.onclick = () => {
+      S.intake.meal = null;
+      S.intake.pill = null;
+      render();
+    };
+  }
+  document.querySelectorAll("[data-pill]").forEach((b) => {
+    b.onclick = () => {
+      const sched = S.schedule || [];
+      S.intake.pill = sched.find((o) => o.at === b.dataset.pill) || null;
+      render();
+    };
+  });
+
+  const back = $("#intake-back");
+  if (back) back.onclick = () => { S.view = "patient"; render(); };
+
+  const go = $("#intake-go");
+  if (go && !go.disabled) {
+    go.onclick = guard(go, async () => {
+      try {
+        speak("Начинаем проверку приёма");
+        const pill = S.intake.pill;
+        const dose = await api("POST", "/doses", { scheduled_at: pill.at });
+        const session = await api("POST", `/doses/${dose.id}/dispense`);
+        S.dose = dose;
+        S.session = session;
+        S.events = [];
+        S.autoMode = null;
+        S.intake = null;
+        S.view = "verify";
+        render();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+  }
+}
 
 // Демо-режим: авто-проверка по камере работает без подключённой модели.
 const DEMO_MODEL_NOTE = "Демо: модель не подключена";
@@ -2026,6 +2182,11 @@ function render(silent) {
       app.innerHTML = html;
       bindPatient();
     });
+    return;
+  }
+  if (S.view === "intake") {
+    app.innerHTML = intakeView();
+    bindIntake();
     return;
   }
   if (S.view === "verify") {
